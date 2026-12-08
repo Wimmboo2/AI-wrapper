@@ -1,8 +1,8 @@
 package dev.wimmboo.omni.data.network
 
+import dev.wimmboo.omni.data.model.OmniJson
 import dev.wimmboo.omni.data.model.SearchData
 import dev.wimmboo.omni.data.model.SearchSource
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -10,8 +10,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 data class ToolStartPayload(val slot: Int, val id: String, val name: String)
@@ -51,10 +49,7 @@ data class WorkerEvent(
 )
 
 object WorkerStreamParser {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
+    private val json = OmniJson.Lenient
 
     /**
      * Parses a single NDJSON or SSE `data:` line from worker.js into a [WorkerEvent],
@@ -67,13 +62,23 @@ object WorkerStreamParser {
         if (payload.startsWith("data:")) {
             payload = payload.removePrefix("data:").trim()
         }
-        if (payload.isEmpty() || payload == "[DONE]") return null
+        // Skip empty lines, [DONE], SSE comments (`: ...`), and event/id headers without throwing
+        if (payload.isEmpty() || payload == "[DONE]" || payload[0] != '{') return null
 
         val obj = try {
             json.parseToJsonElement(payload) as? JsonObject
         } catch (_: Exception) {
             null
         } ?: return null
+
+        // Fast path for the 95%+ hot case: single-key streamed token/thinking chunks
+        if (obj.size == 1) {
+            obj.stringField("delta")?.let { return WorkerEvent(delta = it) }
+            obj.stringField("thinking_delta")?.let { return WorkerEvent(thinkingDelta = it) }
+            obj.stringField("content")?.let { return WorkerEvent(delta = it) }
+            obj.stringField("token")?.let { return WorkerEvent(delta = it) }
+            obj.stringField("text")?.let { return WorkerEvent(delta = it) }
+        }
 
         val delta = obj.stringField("delta")
             ?: obj.stringField("content")

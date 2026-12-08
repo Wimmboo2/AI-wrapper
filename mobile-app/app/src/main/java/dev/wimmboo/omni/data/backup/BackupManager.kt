@@ -1,10 +1,10 @@
 package dev.wimmboo.omni.data.backup
 
 import dev.wimmboo.omni.data.model.Chat
+import dev.wimmboo.omni.data.model.OmniJson
 import dev.wimmboo.omni.data.model.OmniSettings
 import dev.wimmboo.omni.data.model.migrateChatBranches
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.intOrNull
@@ -46,16 +46,13 @@ sealed class SettingsImportResult {
  * - Settings: { version: 1, kind: "omni-settings", exportedAt, settings }
  */
 object BackupManager {
-    private val exportJson = Json {
-        prettyPrint = true
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    }
+    private val exportJson = OmniJson.BackupExport
+    private val importJson = OmniJson.BackupImport
 
-    private val importJson = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-        coerceInputValues = true
+    private val isoDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
     }
 
     fun defaultChatsFilename(nowMs: Long = System.currentTimeMillis()): String =
@@ -64,11 +61,8 @@ object BackupManager {
     fun defaultSettingsFilename(nowMs: Long = System.currentTimeMillis()): String =
         "omni-settings-${isoDate(nowMs)}.json"
 
-    private fun isoDate(nowMs: Long): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        fmt.timeZone = TimeZone.getTimeZone("UTC")
-        return fmt.format(Date(nowMs))
-    }
+    private fun isoDate(nowMs: Long): String =
+        isoDateFormatter.get()!!.format(Date(nowMs))
 
     fun exportChatsJson(
         chats: List<Chat>,
@@ -104,7 +98,10 @@ object BackupManager {
         val chatsEl = root["chats"] as? JsonArray
             ?: return ChatImportResult.Error("Invalid chat export file")
 
-        val parsed = mutableListOf<Chat>()
+        val parsed = ArrayList<Chat>(chatsEl.size)
+        val seenIds = HashSet<String>(existingChatIds.size + chatsEl.size).apply {
+            addAll(existingChatIds)
+        }
         var skipped = 0
         for (el in chatsEl) {
             val chat = try {
@@ -113,7 +110,7 @@ object BackupManager {
                 continue
             }
             if (chat.id.isBlank() || chat.incognito) continue
-            if (chat.id in existingChatIds || parsed.any { it.id == chat.id }) {
+            if (!seenIds.add(chat.id)) {
                 skipped++
                 continue
             }

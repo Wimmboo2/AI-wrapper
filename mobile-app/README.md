@@ -1,6 +1,6 @@
 # Omni Mobile (Android)
 
-Native Kotlin + Jetpack Compose Android client for Omni (`dev.wimmboo.omni`, version `1.0`), built for 1:1 visual, UX, and protocol parity with the Omni web app while omitting Read Aloud / TTS.
+Native Kotlin + Jetpack Compose Android client for Omni (`dev.wimmboo.omni`, version `1.1`), built for 1:1 visual, UX, and protocol parity with the Omni web app while omitting Read Aloud / TTS.
 
 ## Architecture
 

@@ -11,10 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.wimmboo.omni.data.backup.BackupManager
 import dev.wimmboo.omni.data.model.OmniSettings
@@ -127,14 +124,7 @@ class MainActivity : ComponentActivity() {
         applySystemBars()
 
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-            LaunchedEffect(state.incognito) {
-                applySystemBars()
-            }
-
             OmniApp(
-                state = state,
                 viewModel = viewModel,
                 isRecordingVoice = isRecordingVoice.value,
                 onRequestAttachFiles = ::launchFileAttach,
@@ -146,6 +136,11 @@ class MainActivity : ComponentActivity() {
                 onRequestVoiceDictation = ::launchVoiceDictation,
             )
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.persistActiveStreams()
     }
 
     private fun applySystemBars() {

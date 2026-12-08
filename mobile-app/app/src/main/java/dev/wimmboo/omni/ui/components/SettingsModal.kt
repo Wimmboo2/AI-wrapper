@@ -66,6 +66,11 @@ import dev.wimmboo.omni.ui.theme.OmniTheme
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private val SANDBOX_PROVIDER_OPTIONS = listOf("e2b" to "E2B", "novita" to "Novita")
+private val SEARCH_MODE_OPTIONS = listOf("auto" to "Auto", "on" to "On", "off" to "Off")
+private val SEARCH_BACKEND_OPTIONS = listOf("auto" to "Auto", "tavily" to "Tavily")
+private val SEARCH_DEPTH_OPTIONS = listOf("auto" to "Auto", "basic" to "Basic", "advanced" to "Advanced")
+
 @Composable
 fun SettingsModal(
     settings: OmniSettings,
@@ -90,7 +95,13 @@ fun SettingsModal(
     val providerCfg = OmniCatalog.getProviderConfig(draft.provider)
     val sandboxProvId = draft.activeSandboxProviderId()
     val sandboxMeta = OmniCatalog.SANDBOX_PROVIDERS[sandboxProvId] ?: OmniCatalog.SANDBOX_PROVIDERS["e2b"]!!
-    val effortTiers = remember(draft) { draft.effortTiers() }
+    val effortTiers = remember(
+        draft.provider,
+        draft.model,
+        draft.customModelId,
+        draft.customModels,
+        draft.quickCustomModels,
+    ) { draft.effortTiers() }
 
     Dialog(
         onDismissRequest = { onCloseAndSave(draft) },
@@ -385,7 +396,7 @@ fun SettingsModal(
                         description = "Which service runs the code in agent mode. Both bill per second of sandbox lifetime, so sandboxes are killed as soon as a run ends. Keys are stored per provider, so you can switch without re-pasting.",
                     ) {
                         OmniSegmentedControl(
-                            options = listOf("e2b" to "E2B", "novita" to "Novita"),
+                            options = SANDBOX_PROVIDER_OPTIONS,
                             selected = sandboxProvId,
                             onSelect = { nextProv ->
                                 sandboxKeyVisible = false
@@ -517,7 +528,7 @@ fun SettingsModal(
                         description = "Auto lets the model or a built-in heuristic decide when to search.",
                     ) {
                         OmniSegmentedControl(
-                            options = listOf("auto" to "Auto", "on" to "On", "off" to "Off"),
+                            options = SEARCH_MODE_OPTIONS,
                             selected = draft.searchMode,
                             onSelect = { draft = draft.copy(searchMode = it) },
                         )
@@ -554,7 +565,7 @@ fun SettingsModal(
                         description = "Auto uses each provider's built-in search where available and Tavily everywhere else. Tavily forces your key for every provider.",
                     ) {
                         OmniSegmentedControl(
-                            options = listOf("auto" to "Auto", "tavily" to "Tavily"),
+                            options = SEARCH_BACKEND_OPTIONS,
                             selected = draft.searchBackend,
                             onSelect = { draft = draft.copy(searchBackend = it) },
                         )
@@ -566,7 +577,7 @@ fun SettingsModal(
                         description = "Auto uses 1 Tavily credit normally and 2 for complex queries. Advanced always uses 2; Basic always uses 1.",
                     ) {
                         OmniSegmentedControl(
-                            options = listOf("auto" to "Auto", "basic" to "Basic", "advanced" to "Advanced"),
+                            options = SEARCH_DEPTH_OPTIONS,
                             selected = draft.searchDepth,
                             onSelect = { draft = draft.copy(searchDepth = it) },
                         )
@@ -718,7 +729,11 @@ private fun ProviderPickerBottomSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 10.dp),
         ) {
-            items(OmniCatalog.SETTINGS_PROVIDER_ORDER) { key ->
+            items(
+                items = OmniCatalog.SETTINGS_PROVIDER_ORDER,
+                key = { it },
+                contentType = { "provider_row" },
+            ) { key ->
                 val selected = key == selectedProvider
                 Row(
                     modifier = Modifier

@@ -46,9 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -124,13 +124,34 @@ fun ComposerCard(
     }
 
     val hasPayload = text.trim().isNotEmpty() || pendingFiles.isNotEmpty()
-    val effortTiers = remember(settings) { settings.effortTiers() }
-    val activeModelName = remember(settings) {
+    val effortTiers = remember(
+        settings.provider,
+        settings.model,
+        settings.customModelId,
+        settings.customModels,
+        settings.quickCustomModels,
+    ) { settings.effortTiers() }
+    val activeModelName = remember(
+        settings.provider,
+        settings.model,
+        settings.customModelId,
+        settings.customModels,
+        settings.quickCustomModels,
+    ) {
         val id = settings.actualModelId()
         settings.allModelsForComposer().firstOrNull { it.id == id }?.name?.ifBlank { id }
             ?: id.ifBlank { "Model" }
     }
-    val agentAvailable = remember(settings) { settings.agentAvailable() }
+    val agentAvailable = remember(
+        settings.provider,
+        settings.model,
+        settings.apiEndpoint,
+        settings.sandboxProvider,
+        settings.sandboxKeys,
+        settings.e2bKey,
+        settings.customModels,
+        settings.quickCustomModels,
+    ) { settings.agentAvailable() }
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Slash command popup above composer
@@ -426,24 +447,9 @@ fun ComposerCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     // Voice dictation mic button
-                    val micScale = if (isRecordingVoice) {
-                        val inf = rememberInfiniteTransition(label = "micPulse")
-                        val sc by inf.animateFloat(
-                            initialValue = 1f,
-                            targetValue = 1.12f,
-                            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
-                            label = "micScale",
-                        )
-                        sc
-                    } else 1f
-
-                    ComposerSmallIconBtn(
-                        icon = OmniIcons.Mic,
-                        contentDescription = "Voice dictation",
-                        tint = if (isRecordingVoice) colors.danger else colors.textFaint,
-                        background = if (isRecordingVoice) colors.dangerSoft else Color.Transparent,
+                    VoiceMicButton(
+                        isRecordingVoice = isRecordingVoice,
                         onClick = onMicClick,
-                        modifier = Modifier.scale(micScale),
                     )
 
                     // Send / Stop circular button
@@ -627,12 +633,45 @@ fun ComposerCard(
 }
 
 @Composable
+private fun VoiceMicButton(
+    isRecordingVoice: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = OmniTheme.colors
+    val scaleModifier = if (isRecordingVoice) {
+        val inf = rememberInfiniteTransition(label = "micPulse")
+        val micScale = inf.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+            label = "micScale",
+        )
+        Modifier.graphicsLayer {
+            val s = micScale.value
+            scaleX = s
+            scaleY = s
+        }
+    } else {
+        Modifier
+    }
+
+    ComposerSmallIconBtn(
+        icon = OmniIcons.Mic,
+        contentDescription = "Voice dictation",
+        tint = if (isRecordingVoice) colors.danger else colors.textFaint,
+        background = if (isRecordingVoice) colors.dangerSoft else Color.Transparent,
+        onClick = onClick,
+        modifier = scaleModifier,
+    )
+}
+
+@Composable
 private fun PendingFilePill(
     file: PendingFile,
     onRemove: () -> Unit,
 ) {
     val colors = OmniTheme.colors
-    val thumb = if (file.isImage) rememberDecodedDataUrlBitmap(file.data) else null
+    val thumb = if (file.isImage) rememberDecodedDataUrlBitmap(file.data, maxDimPx = 128) else null
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
@@ -827,18 +866,20 @@ private fun ModelPickerBottomSheet(
     val currentModelId = settings.actualModelId()
     val providerCfg = OmniCatalog.getProviderConfig(settings.provider)
     val providerName = providerCfg?.name ?: settings.provider
-    val customModels = remember(settings) { settings.customModelsForCurrentProvider() }
-    val presetModels = remember(settings) {
+    val customModels = remember(settings.provider, settings.customModels, settings.quickCustomModels) {
+        settings.customModelsForCurrentProvider()
+    }
+    val presetModels = remember(settings.provider) {
         if (settings.provider == "custom") emptyList() else (providerCfg?.models ?: emptyList())
     }
     val q = query.trim().lowercase()
     val filteredCustom = remember(customModels, q) {
         if (q.isEmpty()) customModels
-        else customModels.filter { it.name.lowercase().contains(q) || it.id.lowercase().contains(q) }
+        else customModels.filter { it.name.contains(q, ignoreCase = true) || it.id.contains(q, ignoreCase = true) }
     }
     val filteredPresets = remember(presetModels, q) {
         if (q.isEmpty()) presetModels
-        else presetModels.filter { it.name.lowercase().contains(q) || it.id.lowercase().contains(q) }
+        else presetModels.filter { it.name.contains(q, ignoreCase = true) || it.id.contains(q, ignoreCase = true) }
     }
 
     ModalBottomSheet(
@@ -891,7 +932,7 @@ private fun ModelPickerBottomSheet(
                     .padding(vertical = 4.dp),
             ) {
                 if (filteredCustom.isNotEmpty()) {
-                    item {
+                    item(key = "header_custom", contentType = "section_header") {
                         Text(
                             text = "CUSTOM",
                             color = colors.textFaint,
@@ -917,7 +958,7 @@ private fun ModelPickerBottomSheet(
                         )
                     }
                     if (filteredPresets.isNotEmpty()) {
-                        item {
+                        item(key = "divider_custom_presets", contentType = "section_divider") {
                             HorizontalDivider(
                                 color = colors.border,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -927,7 +968,7 @@ private fun ModelPickerBottomSheet(
                 }
 
                 if (filteredPresets.isNotEmpty()) {
-                    item {
+                    item(key = "header_presets", contentType = "section_header") {
                         Text(
                             text = "${providerName.uppercase()} PRESETS",
                             color = colors.textFaint,

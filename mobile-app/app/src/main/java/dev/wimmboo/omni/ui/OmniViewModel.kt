@@ -1,20 +1,26 @@
 package dev.wimmboo.omni.ui
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.wimmboo.omni.data.backup.BackupManager
 import dev.wimmboo.omni.data.backup.ChatImportResult
 import dev.wimmboo.omni.data.backup.SettingsImportResult
 import dev.wimmboo.omni.data.local.ChatRepository
+import dev.wimmboo.omni.data.local.ChatSummary
+import dev.wimmboo.omni.data.local.ChatSummaryComparator
 import dev.wimmboo.omni.data.local.OmniDatabase
 import dev.wimmboo.omni.data.local.SettingsStore
+import dev.wimmboo.omni.data.local.toSummary
 import dev.wimmboo.omni.data.model.Chat
 import dev.wimmboo.omni.data.model.ChatComparator
 import dev.wimmboo.omni.data.model.ChatMessage
 import dev.wimmboo.omni.data.model.CustomModel
+import dev.wimmboo.omni.data.model.MessageBranch
 import dev.wimmboo.omni.data.model.MessageMetrics
 import dev.wimmboo.omni.data.model.OmniCatalog
+import dev.wimmboo.omni.data.model.OmniJson
 import dev.wimmboo.omni.data.model.OmniSettings
 import dev.wimmboo.omni.data.model.PendingFile
 import dev.wimmboo.omni.data.model.PromptTemplate
@@ -32,15 +38,16 @@ import dev.wimmboo.omni.data.model.stripAttachmentMarker
 import dev.wimmboo.omni.data.network.SandboxSession
 import dev.wimmboo.omni.data.network.WorkerClient
 import dev.wimmboo.omni.data.network.WorkerStreamParser
+import dev.wimmboo.omni.domain.ChatTokenTotals
 import dev.wimmboo.omni.domain.MetricsCalculator
 import dev.wimmboo.omni.domain.ServerTimingData
 import dev.wimmboo.omni.domain.ThinkSplitter
 import dev.wimmboo.omni.domain.TurnRecord
-import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,8 +56,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -90,76 +96,156 @@ data class CodePreviewState(
 )
 
 @Immutable
-data class OmniUiState(
-    val initialized: Boolean = false,
-    val settings: OmniSettings = OmniSettings(),
-    val chats: List<Chat> = emptyList(),
+data class SidebarChatItem(
+    val id: String,
+    val title: String,
+    val isPinned: Boolean,
+    val snippet: String? = null,
+)
+
+@Immutable
+data class SidebarUiState(
+    val items: List<SidebarChatItem> = emptyList(),
     val activeChatId: String? = null,
     val incognito: Boolean = false,
-    val incognitoChat: Chat? = null,
+    val incognitoTitle: String? = null,
     val streamingChatIds: Set<String> = emptySet(),
-    val liveStatusLabels: Map<String, String> = emptyMap(),
-    val composerText: String = "",
+    val searchQuery: String = "",
+)
+
+@Immutable
+data class ActiveChatUiState(
+    val chatId: String? = null,
+    val messages: List<ChatMessage> = emptyList(),
+    val branches: Map<String, List<MessageBranch>> = emptyMap(),
+    val branchActive: Map<String, Int> = emptyMap(),
+    val agentMode: Boolean = false,
+    val isStreaming: Boolean = false,
+    val displayMetrics: MessageMetrics? = null,
+    val chatTokenTotals: ChatTokenTotals = EMPTY_TOKEN_TOTALS,
+) {
+    val hasMessages: Boolean get() = messages.isNotEmpty()
+}
+
+@Immutable
+data class ComposerUiState(
+    val text: String = "",
     val pendingFiles: List<PendingFile> = emptyList(),
     val codeMode: Boolean = false,
     val webSearch: Boolean = false,
     val activeTemplate: PromptTemplate? = null,
     val editingState: EditingState? = null,
-    val sidebarSearchQuery: String = "",
+)
+
+@Immutable
+data class OverlayUiState(
     val settingsOpen: Boolean = false,
     val metricsSheetOpen: Boolean = false,
     val codePreview: CodePreviewState? = null,
     val pendingSettingsImport: OmniSettings? = null,
-    val toast: ToastMessage? = null,
-) {
-    val activeChat: Chat?
-        get() = if (incognito) incognitoChat else chats.firstOrNull { it.id == activeChatId }
+)
 
-    val isActiveChatStreaming: Boolean
-        get() = activeChat?.id in streamingChatIds
-
-    val displayMetrics: MessageMetrics?
-        get() = MetricsCalculator.chatDisplayMetrics(activeChat)
-}
+private val EMPTY_TOKEN_TOTALS = ChatTokenTotals(
+    input = 0L,
+    output = 0L,
+    cached = 0L,
+    replies = 0,
+    estimated = false,
+    inputEstimated = false,
+    outputEstimated = false,
+)
 
 class OmniViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         private val SLASH_SEARCH_RE = Regex("^/search\\b\\s*([\\s\\S]*)$", RegexOption.IGNORE_CASE)
         private val WHITESPACE_RE = Regex("\\s+")
         private const val STREAM_UI_FRAME_MS = 32.0
+        private const val MAX_CACHED_CHATS = 16
     }
 
     private val settingsStore = SettingsStore(application)
-    private val chatRepo = ChatRepository(OmniDatabase.getInstance(application).chatDao())
-    private val workerClient = WorkerClient()
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val chatRepoLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        ChatRepository(OmniDatabase.getInstance(application).chatDao())
+    }
+    private val chatRepo: ChatRepository get() = chatRepoLazy.value
 
-    private val _uiState = MutableStateFlow(OmniUiState())
-    val uiState: StateFlow<OmniUiState> = _uiState.asStateFlow()
+    private val workerClientLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { WorkerClient() }
+    private val workerClient: WorkerClient get() = workerClientLazy.value
+
+    private val json = OmniJson.Lenient
+
+    // Internal domain state
+    private val loadedChatsLock = Any()
+    private val loadedChats = LinkedHashMap<String, Chat>(MAX_CACHED_CHATS + 2, 0.75f, true)
+    private val _chatSummaries = MutableStateFlow<List<ChatSummary>>(emptyList())
+    private val _activeChatId = MutableStateFlow<String?>(null)
+    private val _incognitoChat = MutableStateFlow<Chat?>(null)
+    private val _streamingChatIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _sidebarSearchQuery = MutableStateFlow("")
+
+    // Fine-grained UI StateFlows so streaming tokens, composer typing, sidebar search,
+    // overlays, and toasts only recompose the exact subtree that observes them.
+    private val _incognito = MutableStateFlow(false)
+    val incognitoState: StateFlow<Boolean> = _incognito.asStateFlow()
+
+    private val _settings = MutableStateFlow(OmniSettings())
+    val settingsState: StateFlow<OmniSettings> = _settings.asStateFlow()
+
+    private val _sidebarState = MutableStateFlow(SidebarUiState())
+    val sidebarState: StateFlow<SidebarUiState> = _sidebarState.asStateFlow()
+
+    private val _activeChatState = MutableStateFlow(ActiveChatUiState())
+    val activeChatState: StateFlow<ActiveChatUiState> = _activeChatState.asStateFlow()
+
+    private val _streamingMessages = MutableStateFlow<Map<String, ChatMessage>>(emptyMap())
+    val streamingMessages: StateFlow<Map<String, ChatMessage>> = _streamingMessages.asStateFlow()
+
+    private val _liveStatusLabels = MutableStateFlow<Map<String, String>>(emptyMap())
+    val liveStatusLabels: StateFlow<Map<String, String>> = _liveStatusLabels.asStateFlow()
+
+    private val _composerState = MutableStateFlow(ComposerUiState())
+    val composerState: StateFlow<ComposerUiState> = _composerState.asStateFlow()
+
+    private val _overlayState = MutableStateFlow(OverlayUiState())
+    val overlayState: StateFlow<OverlayUiState> = _overlayState.asStateFlow()
+
+    private val _toastState = MutableStateFlow<ToastMessage?>(null)
+    val toastState: StateFlow<ToastMessage?> = _toastState.asStateFlow()
 
     private val streamJobs = ConcurrentHashMap<String, Job>()
+    private val activeStreamCheckpoints = ConcurrentHashMap<String, () -> Pair<Int, ChatMessage>>()
     private val sandboxes = ConcurrentHashMap<String, SandboxSession>()
     private val keepaliveJobs = ConcurrentHashMap<String, Job>()
     private var toastDismissJob: Job? = null
+    private var loadChatJob: Job? = null
+    private var sidebarSearchJob: Job? = null
 
     init {
-        viewModelScope.launch {
-            val loadedSettings = settingsStore.loadSettings()
-            val loadedChats = chatRepo.loadAllChats()
-            val savedActive = settingsStore.loadActiveChatId()
-            val resolvedActive = if (savedActive != null && loadedChats.any { it.id == savedActive }) {
-                savedActive
+        viewModelScope.launch(Dispatchers.IO) {
+            // Load DataStore snapshot (settings + activeChatId in one read) and lightweight
+            // Room chat summaries (without payloadJson blobs) in parallel off the main thread.
+            val settingsDeferred = async { settingsStore.loadInitialSnapshot() }
+            val summariesDeferred = async { chatRepo.loadChatSummaries() }
+
+            val snapshot = settingsDeferred.await()
+            val summaries = summariesDeferred.await()
+
+            val resolvedActive = if (snapshot.activeChatId != null && summaries.any { it.id == snapshot.activeChatId }) {
+                snapshot.activeChatId
             } else {
-                loadedChats.firstOrNull()?.id
+                summaries.firstOrNull()?.id
             }
-            _uiState.update {
-                it.copy(
-                    initialized = true,
-                    settings = loadedSettings,
-                    chats = loadedChats,
-                    activeChatId = resolvedActive,
-                )
+
+            val initialActiveChat = resolvedActive?.let { chatRepo.loadChatById(it) }
+            if (initialActiveChat != null) {
+                putLoadedChat(initialActiveChat)
             }
+
+            _settings.value = snapshot.settings
+            _chatSummaries.value = summaries
+            _activeChatId.value = resolvedActive
+            refreshSidebarState()
+            refreshActiveChatState()
         }
     }
 
@@ -167,31 +253,72 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showToast(text: String, isInfo: Boolean = false) {
         val msg = ToastMessage(text = text, isInfo = isInfo)
-        _uiState.update { it.copy(toast = msg) }
+        _toastState.value = msg
         toastDismissJob?.cancel()
         toastDismissJob = viewModelScope.launch {
             delay(4000)
-            _uiState.update { state ->
-                if (state.toast?.id == msg.id) state.copy(toast = null) else state
+            _toastState.update { current ->
+                if (current?.id == msg.id) null else current
             }
         }
     }
 
+    fun showInfoToast(text: String) {
+        showToast(text, isInfo = true)
+    }
+
     fun dismissToast() {
         toastDismissJob?.cancel()
-        _uiState.update { it.copy(toast = null) }
+        _toastState.value = null
     }
 
     // ---- Navigation / Chats ----
 
     fun setSidebarSearchQuery(query: String) {
-        _uiState.update { it.copy(sidebarSearchQuery = query) }
+        _sidebarSearchQuery.value = query
+        val q = query.trim()
+        sidebarSearchJob?.cancel()
+        if (q.isEmpty()) {
+            refreshSidebarState()
+            return
+        }
+        // Reflect the typed query immediately so BasicTextField never stalls.
+        _sidebarState.update { it.copy(searchQuery = query) }
+        sidebarSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            val matchedFromDb = chatRepo.searchChats(q)
+            val merged = LinkedHashMap<String, Chat>(matchedFromDb.size + 4)
+            for (c in matchedFromDb) merged[c.id] = c
+            // Ensure recently modified in-memory chats are always reflected in search
+            for (c in snapshotLoadedChats()) {
+                if (c.incognito) continue
+                val matches = c.title.contains(q, ignoreCase = true) ||
+                    c.messages.any { it.content.contains(q, ignoreCase = true) }
+                if (matches) merged[c.id] = c else merged.remove(c.id)
+            }
+            val items = merged.values
+                .sortedWith(ChatComparator)
+                .map { chat ->
+                    SidebarChatItem(
+                        id = chat.id,
+                        title = chat.title,
+                        isPinned = chat.pinnedAt != null,
+                        snippet = if (chat.title.contains(q, ignoreCase = true)) null else findSearchSnippet(chat, q),
+                    )
+                }
+            if (_sidebarSearchQuery.value.trim() == q) {
+                _sidebarState.update {
+                    it.copy(
+                        items = items,
+                        searchQuery = _sidebarSearchQuery.value,
+                    )
+                }
+            }
+        }
     }
 
     fun startNewChat() {
         cancelMessageEdit()
-        val state = _uiState.value
-        val chat = createChat(asIncognito = state.incognito)
+        val chat = createChat(asIncognito = _incognito.value)
         if (!chat.incognito) persistActiveChatId(chat.id)
     }
 
@@ -205,15 +332,17 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             updatedAt = now,
             incognito = asIncognito,
         )
-        _uiState.update { s ->
-            if (asIncognito) {
-                s.copy(incognitoChat = chat, metricsSheetOpen = false)
-            } else {
-                val updated = (listOf(chat) + s.chats).sortedWith(ChatComparator)
-                s.copy(chats = updated, activeChatId = chat.id, metricsSheetOpen = false)
-            }
-        }
-        if (!asIncognito) {
+        _overlayState.update { if (it.metricsSheetOpen) it.copy(metricsSheetOpen = false) else it }
+        if (asIncognito) {
+            _incognitoChat.value = chat
+            refreshSidebarState()
+            refreshActiveChatState()
+        } else {
+            loadChatJob?.cancel()
+            putLoadedChat(chat)
+            _activeChatId.value = chat.id
+            upsertSummary(chat.toSummary(), resort = true)
+            refreshActiveChatState()
             viewModelScope.launch {
                 chatRepo.saveChat(chat)
                 settingsStore.saveActiveChatId(chat.id)
@@ -223,120 +352,202 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectChat(chatId: String) {
-        if (_uiState.value.incognito) return
+        if (_incognito.value) return
         cancelMessageEdit()
-        _uiState.update { it.copy(activeChatId = chatId, metricsSheetOpen = false) }
+        _overlayState.update { if (it.metricsSheetOpen) it.copy(metricsSheetOpen = false) else it }
+        _activeChatId.value = chatId
+        refreshSidebarState()
         persistActiveChatId(chatId)
+
+        val cached = getLoadedChat(chatId)
+        if (cached != null) {
+            loadChatJob?.cancel()
+            refreshActiveChatState()
+            return
+        }
+
+        loadChatJob?.cancel()
+        loadChatJob = viewModelScope.launch(Dispatchers.IO) {
+            val loaded = chatRepo.loadChatById(chatId) ?: return@launch
+            putLoadedChat(loaded)
+            if (!_incognito.value && _activeChatId.value == chatId) {
+                refreshActiveChatState()
+            }
+        }
     }
 
     fun deleteChat(chatId: String) {
         streamJobs.remove(chatId)?.cancel()
+        activeStreamCheckpoints.remove(chatId)
         killSandboxAsync(chatId)
-        _uiState.update { s ->
-            val remaining = s.chats.filter { it.id != chatId }
-            val nextActive = if (!s.incognito && s.activeChatId == chatId) {
-                remaining.firstOrNull()?.id
-            } else {
-                s.activeChatId
-            }
-            val nextEdit = if (s.editingState?.chatId == chatId) null else s.editingState
-            s.copy(
-                chats = remaining,
-                activeChatId = nextActive,
-                streamingChatIds = s.streamingChatIds - chatId,
-                liveStatusLabels = s.liveStatusLabels - chatId,
-                editingState = nextEdit,
-            )
+        removeLoadedChat(chatId)
+
+        val remainingSummaries = _chatSummaries.value.filter { it.id != chatId }
+        _chatSummaries.value = remainingSummaries
+        _streamingChatIds.update { it - chatId }
+        _streamingMessages.update { it - chatId }
+        _liveStatusLabels.update { it - chatId }
+        _composerState.update { cs ->
+            if (cs.editingState?.chatId == chatId) cs.copy(editingState = null) else cs
         }
+
+        val nextActive = if (!_incognito.value && _activeChatId.value == chatId) {
+            remainingSummaries.firstOrNull()?.id
+        } else {
+            _activeChatId.value
+        }
+        val activeChanged = nextActive != _activeChatId.value
+        _activeChatId.value = nextActive
+
+        refreshSidebarState()
+        if (activeChanged) {
+            if (nextActive == null || getLoadedChat(nextActive) != null) {
+                refreshActiveChatState()
+            } else {
+                loadChatJob?.cancel()
+                loadChatJob = viewModelScope.launch(Dispatchers.IO) {
+                    val loaded = chatRepo.loadChatById(nextActive)
+                    if (loaded != null) putLoadedChat(loaded)
+                    if (!_incognito.value && _activeChatId.value == nextActive) {
+                        refreshActiveChatState()
+                    }
+                }
+            }
+        } else if (!_incognito.value && _activeChatId.value == null) {
+            refreshActiveChatState()
+        }
+
         viewModelScope.launch {
             chatRepo.deleteChat(chatId)
-            if (!_uiState.value.incognito) {
-                settingsStore.saveActiveChatId(_uiState.value.activeChatId)
+            if (!_incognito.value) {
+                settingsStore.saveActiveChatId(_activeChatId.value)
             }
         }
     }
 
     fun togglePinChat(chatId: String) {
-        val target = _uiState.value.chats.firstOrNull { it.id == chatId } ?: return
-        val updated = target.copy(pinnedAt = if (target.pinnedAt != null) null else System.currentTimeMillis())
-        updatePersistedChat(updated)
+        val summary = _chatSummaries.value.firstOrNull { it.id == chatId } ?: return
+        val nextPinnedAt = if (summary.pinnedAt != null) null else System.currentTimeMillis()
+        upsertSummary(summary.copy(pinnedAt = nextPinnedAt), resort = true)
+
+        val cached = getLoadedChat(chatId)
+        if (cached != null) {
+            val updated = cached.copy(pinnedAt = nextPinnedAt)
+            putLoadedChat(updated)
+            viewModelScope.launch { chatRepo.saveChat(updated) }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                val loaded = chatRepo.loadChatById(chatId) ?: return@launch
+                val updated = loaded.copy(pinnedAt = nextPinnedAt)
+                chatRepo.saveChat(updated)
+            }
+        }
     }
 
     fun renameChat(chatId: String, newTitle: String) {
         val trimmed = newTitle.trim().take(100)
         if (trimmed.isEmpty()) return
-        val s = _uiState.value
-        if (s.incognito && s.incognitoChat?.id == chatId) {
-            _uiState.update { it.copy(incognitoChat = it.incognitoChat?.copy(title = trimmed)) }
+        if (_incognito.value && _incognitoChat.value?.id == chatId) {
+            _incognitoChat.update { it?.copy(title = trimmed) }
+            refreshSidebarState()
             return
         }
-        val target = s.chats.firstOrNull { it.id == chatId } ?: return
-        updatePersistedChat(target.copy(title = trimmed))
+        val summary = _chatSummaries.value.firstOrNull { it.id == chatId } ?: return
+        upsertSummary(summary.copy(title = trimmed), resort = false)
+
+        val cached = getLoadedChat(chatId)
+        if (cached != null) {
+            val updated = cached.copy(title = trimmed)
+            putLoadedChat(updated)
+            viewModelScope.launch { chatRepo.saveChat(updated) }
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                val loaded = chatRepo.loadChatById(chatId) ?: return@launch
+                val updated = loaded.copy(title = trimmed)
+                chatRepo.saveChat(updated)
+            }
+        }
     }
 
     fun toggleIncognito() {
-        if (_uiState.value.incognito) exitIncognito() else enterIncognito()
+        if (_incognito.value) exitIncognito() else enterIncognito()
     }
 
     fun enterIncognito() {
         cancelMessageEdit()
-        _uiState.update { s ->
-            val inc = s.incognitoChat ?: Chat(
-                id = generateChatId(),
-                title = "Incognito chat",
-                messages = emptyList(),
-                createdAt = System.currentTimeMillis(),
-                updatedAt = System.currentTimeMillis(),
-                incognito = true,
-            )
-            s.copy(incognito = true, incognitoChat = inc, metricsSheetOpen = false)
-        }
+        val inc = _incognitoChat.value ?: Chat(
+            id = generateChatId(),
+            title = "Incognito chat",
+            messages = emptyList(),
+            createdAt = System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis(),
+            incognito = true,
+        )
+        _incognitoChat.value = inc
+        _incognito.value = true
+        _overlayState.update { if (it.metricsSheetOpen) it.copy(metricsSheetOpen = false) else it }
+        refreshSidebarState()
+        refreshActiveChatState()
         showToast("Incognito on \u2014 this chat won\u2019t be saved", isInfo = true)
     }
 
     fun exitIncognito() {
         cancelMessageEdit()
-        val incId = _uiState.value.incognitoChat?.id
+        val incId = _incognitoChat.value?.id
         if (incId != null) {
             streamJobs.remove(incId)?.cancel()
+            activeStreamCheckpoints.remove(incId)
             killSandboxAsync(incId)
+            _streamingChatIds.update { it - incId }
+            _streamingMessages.update { it - incId }
+            _liveStatusLabels.update { it - incId }
         }
-        _uiState.update { s ->
-            val nextActive = if (s.activeChatId != null && s.chats.any { it.id == s.activeChatId }) {
-                s.activeChatId
-            } else {
-                s.chats.firstOrNull()?.id
+        _incognitoChat.value = null
+        _incognito.value = false
+        _overlayState.update { if (it.metricsSheetOpen) it.copy(metricsSheetOpen = false) else it }
+
+        val summaries = _chatSummaries.value
+        val curActive = _activeChatId.value
+        val nextActive = if (curActive != null && summaries.any { it.id == curActive }) {
+            curActive
+        } else {
+            summaries.firstOrNull()?.id
+        }
+        _activeChatId.value = nextActive
+        refreshSidebarState()
+        if (nextActive == null || getLoadedChat(nextActive) != null) {
+            refreshActiveChatState()
+        } else {
+            loadChatJob?.cancel()
+            loadChatJob = viewModelScope.launch(Dispatchers.IO) {
+                val loaded = chatRepo.loadChatById(nextActive)
+                if (loaded != null) putLoadedChat(loaded)
+                if (!_incognito.value && _activeChatId.value == nextActive) {
+                    refreshActiveChatState()
+                }
             }
-            s.copy(
-                incognito = false,
-                incognitoChat = null,
-                activeChatId = nextActive,
-                streamingChatIds = if (incId != null) s.streamingChatIds - incId else s.streamingChatIds,
-                liveStatusLabels = if (incId != null) s.liveStatusLabels - incId else s.liveStatusLabels,
-                metricsSheetOpen = false,
-            )
         }
     }
 
     // ---- Composer / Templates / Files / Modes ----
 
     fun onComposerTextChange(text: String) {
-        _uiState.update { it.copy(composerText = text) }
+        _composerState.update { it.copy(text = text) }
     }
 
     fun appendDictatedText(transcript: String) {
         val clean = transcript.trim()
         if (clean.isEmpty()) return
-        _uiState.update { s ->
-            val cur = s.composerText.trim()
+        _composerState.update { cs ->
+            val cur = cs.text.trim()
             val next = if (cur.isEmpty()) clean else "$cur $clean"
-            s.copy(composerText = next)
+            cs.copy(text = next)
         }
     }
 
     fun applySuggestionChip(key: String) {
         val prompt = OmniCatalog.SUGGESTION_PROMPTS[key] ?: return
-        _uiState.update { it.copy(composerText = prompt) }
+        _composerState.update { it.copy(text = prompt) }
         if (key == "choice") {
             sendMessage()
         }
@@ -349,11 +560,11 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applySlashTemplate(item: PromptTemplate) {
         if (item.key == "search") {
-            val q = searchCommandQuery(_uiState.value.composerText)
+            val q = searchCommandQuery(_composerState.value.text)
             if (!q.isNullOrEmpty()) {
-                _uiState.update {
+                _composerState.update {
                     it.copy(
-                        composerText = q,
+                        text = q,
                         webSearch = true,
                         activeTemplate = null,
                     )
@@ -362,11 +573,11 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
         }
-        _uiState.update { s ->
-            s.copy(
-                composerText = item.prompt,
-                codeMode = if (item.enableCodeMode) true else s.codeMode,
-                webSearch = if (item.enableWebSearch) true else s.webSearch,
+        _composerState.update { cs ->
+            cs.copy(
+                text = item.prompt,
+                codeMode = if (item.enableCodeMode) true else cs.codeMode,
+                webSearch = if (item.enableWebSearch) true else cs.webSearch,
                 activeTemplate = item,
             )
         }
@@ -375,23 +586,23 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissCodeMode() {
-        _uiState.update { it.copy(codeMode = false) }
+        _composerState.update { it.copy(codeMode = false) }
         showToast("Code mode disabled", isInfo = true)
     }
 
     fun dismissWebSearch() {
-        _uiState.update { it.copy(webSearch = false) }
+        _composerState.update { it.copy(webSearch = false) }
         showToast("Web search disabled", isInfo = true)
     }
 
     fun dismissActiveTemplate() {
-        _uiState.update { it.copy(activeTemplate = null) }
+        _composerState.update { it.copy(activeTemplate = null) }
         showToast("Template disabled", isInfo = true)
     }
 
     fun addPendingFiles(incoming: List<PendingFile>) {
         if (incoming.isEmpty()) return
-        val visionOk = _uiState.value.settings.supportsVision()
+        val visionOk = _settings.value.supportsVision()
         val accepted = mutableListOf<PendingFile>()
         var rejectedVision = false
         for (f in incoming) {
@@ -405,20 +616,20 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             showToast("This model doesn\u2019t support images", isInfo = true)
         }
         if (accepted.isNotEmpty()) {
-            _uiState.update { it.copy(pendingFiles = it.pendingFiles + accepted) }
+            _composerState.update { it.copy(pendingFiles = it.pendingFiles + accepted) }
         }
     }
 
     fun removePendingFile(fileId: String) {
-        _uiState.update { s -> s.copy(pendingFiles = s.pendingFiles.filter { it.id != fileId }) }
+        _composerState.update { cs -> cs.copy(pendingFiles = cs.pendingFiles.filter { it.id != fileId }) }
     }
 
     fun toggleAgentMode() {
-        val s = _uiState.value
-        val chat = s.activeChat ?: createChat(asIncognito = s.incognito)
-        if (!s.settings.agentAvailable()) {
-            val lbl = OmniCatalog.SANDBOX_PROVIDERS[s.settings.activeSandboxProviderId()]?.label ?: "E2B"
-            val msg = if (s.settings.activeSandboxKey().isNotBlank()) {
+        val settings = _settings.value
+        val chat = currentActiveChat() ?: createChat(asIncognito = _incognito.value)
+        if (!settings.agentAvailable()) {
+            val lbl = OmniCatalog.SANDBOX_PROVIDERS[settings.activeSandboxProviderId()]?.label ?: "E2B"
+            val msg = if (settings.activeSandboxKey().isNotBlank()) {
                 "This model does not support tool calling"
             } else {
                 "Add your $lbl API key in settings to use agent mode"
@@ -428,7 +639,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         }
         val nextOn = !chat.agentMode
         val updated = chat.copy(agentMode = nextOn)
-        replaceChatInState(updated, persist = !updated.incognito)
+        replaceChatInState(updated, persist = !updated.incognito, updateSummary = false)
         if (!nextOn) killSandboxAsync(updated.id)
         showToast(
             if (nextOn) "Agent mode: on \u2014 the model can run code" else "Agent mode: off",
@@ -439,7 +650,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Model & Effort Picker ----
 
     fun selectModel(modelId: String) {
-        val s = _uiState.value.settings
+        val s = _settings.value
         val quickMatch = s.quickCustomModels.firstOrNull { it.provider == s.provider && it.id == modelId }
         val next = s.copy(
             model = modelId,
@@ -457,7 +668,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         }
         val name = rawName.trim().ifEmpty { id }
         val ctx = rawCtx?.takeIf { it > 0 } ?: 131072
-        val s = _uiState.value.settings
+        val s = _settings.value
 
         val nextSettings = if (s.provider == "custom") {
             val list = s.customModels.toMutableList()
@@ -490,7 +701,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteCustomModel(modelId: String) {
-        val s = _uiState.value.settings
+        val s = _settings.value
         val next = if (s.provider == "custom") {
             s.copy(customModels = s.customModels.filter { it.id != modelId })
         } else {
@@ -506,29 +717,29 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectEffort(tier: String) {
-        val next = _uiState.value.settings.copy(effort = tier).normalized()
+        val next = _settings.value.copy(effort = tier).normalized()
         persistSettings(next)
     }
 
     fun toggleThinking(enabled: Boolean) {
-        val next = _uiState.value.settings.copy(thinking = enabled)
+        val next = _settings.value.copy(thinking = enabled)
         persistSettings(next)
     }
 
     // ---- Settings & Modals ----
 
     fun openSettings() {
-        _uiState.update { it.copy(settingsOpen = true) }
+        _overlayState.update { it.copy(settingsOpen = true) }
     }
 
     fun closeSettingsAndSave(updated: OmniSettings) {
         persistSettings(updated.normalized())
-        _uiState.update { it.copy(settingsOpen = false) }
+        _overlayState.update { it.copy(settingsOpen = false) }
         showToast("Settings saved", isInfo = true)
     }
 
     fun dismissSettingsWithoutSaving() {
-        _uiState.update { it.copy(settingsOpen = false) }
+        _overlayState.update { it.copy(settingsOpen = false) }
     }
 
     fun resetSettings(): OmniSettings {
@@ -538,28 +749,27 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setMetricsSheetOpen(open: Boolean) {
-        _uiState.update { it.copy(metricsSheetOpen = open) }
+        _overlayState.update { it.copy(metricsSheetOpen = open) }
     }
 
     fun openCodePreview(code: String, language: String) {
-        _uiState.update { it.copy(codePreview = CodePreviewState(code = code, language = language)) }
+        _overlayState.update { it.copy(codePreview = CodePreviewState(code = code, language = language)) }
     }
 
     fun closeCodePreview() {
-        _uiState.update { it.copy(codePreview = null) }
+        _overlayState.update { it.copy(codePreview = null) }
     }
 
     // ---- Message Editing ----
 
     fun beginComposerEdit(msgIndex: Int) {
-        val s = _uiState.value
-        val chat = s.activeChat ?: return
-        if (chat.id in s.streamingChatIds) return
+        val chat = currentActiveChat() ?: return
+        if (chat.id in _streamingChatIds.value) return
         val msg = chat.messages.getOrNull(msgIndex) ?: return
         if (msg.role != "user") return
 
         val restored = restorePendingFilesFromMessage(msg)
-        val visionOk = s.settings.supportsVision()
+        val visionOk = _settings.value.supportsVision()
         val kept = mutableListOf<PendingFile>()
         var skippedVision = false
         for (f in restored) {
@@ -572,39 +782,39 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         if (skippedVision) {
             showToast("This model doesn\u2019t support images \u2014 attachments omitted", isInfo = true)
         }
-        _uiState.update {
+        _composerState.update {
             it.copy(
                 editingState = EditingState(chatId = chat.id, msgIndex = msgIndex),
-                composerText = stripAttachmentMarker(msg.content),
+                text = stripAttachmentMarker(msg.content),
                 pendingFiles = kept,
             )
         }
     }
 
     fun cancelMessageEdit() {
-        if (_uiState.value.editingState == null) return
-        _uiState.update {
+        if (_composerState.value.editingState == null) return
+        _composerState.update {
             it.copy(
                 editingState = null,
-                composerText = "",
+                text = "",
                 pendingFiles = emptyList(),
             )
         }
     }
 
     fun applyMessageEdit() {
-        val s = _uiState.value
-        val edit = s.editingState ?: return
-        val chat = s.activeChat ?: run { cancelMessageEdit(); return }
-        if (chat.id != edit.chatId || chat.id in s.streamingChatIds) return
-        val text = s.composerText.trim()
-        if (text.isEmpty() && s.pendingFiles.isEmpty()) return
+        val cs = _composerState.value
+        val edit = cs.editingState ?: return
+        val chat = currentActiveChat() ?: run { cancelMessageEdit(); return }
+        if (chat.id != edit.chatId || chat.id in _streamingChatIds.value) return
+        val text = cs.text.trim()
+        if (text.isEmpty() && cs.pendingFiles.isEmpty()) return
         val msg = chat.messages.getOrNull(edit.msgIndex)
         if (msg == null || msg.role != "user") {
             cancelMessageEdit()
             return
         }
-        val payload = buildUserMessagePayload(text, s.pendingFiles, skipPrefix = true)
+        val payload = buildUserMessagePayload(text, cs.pendingFiles, skipPrefix = true)
         val updatedMsg = msg.copy(content = payload.displayContent, apiContent = payload.apiContent)
         val truncated = chat.messages.take(edit.msgIndex) + updatedMsg
         val updatedChat = chat.copy(
@@ -612,11 +822,11 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             metrics = null,
             updatedAt = System.currentTimeMillis(),
         )
-        replaceChatInState(updatedChat, persist = !updatedChat.incognito)
-        _uiState.update {
+        replaceChatInState(updatedChat, persist = !updatedChat.incognito, updateSummary = true, resort = true)
+        _composerState.update {
             it.copy(
                 editingState = null,
-                composerText = "",
+                text = "",
                 pendingFiles = emptyList(),
             )
         }
@@ -626,9 +836,8 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Regenerate & Branches ----
 
     fun regenerateMessage(msgIndex: Int, opts: SendOptions = SendOptions()) {
-        val s = _uiState.value
-        val chat = s.activeChat ?: return
-        if (chat.id in s.streamingChatIds) return
+        val chat = currentActiveChat() ?: return
+        if (chat.id in _streamingChatIds.value) return
         val oldMsg = chat.messages.getOrNull(msgIndex) ?: return
         val parentIdx = msgIndex - 1
         val parentUser = chat.messages.getOrNull(parentIdx) ?: return
@@ -657,14 +866,13 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             liveReplies = nextLiveReplies,
             updatedAt = System.currentTimeMillis(),
         )
-        replaceChatInState(updatedChat, persist = !updatedChat.incognito)
+        replaceChatInState(updatedChat, persist = !updatedChat.incognito, updateSummary = true, resort = true)
         sendMessage(opts.copy(skipUserPush = true))
     }
 
     fun cycleBranch(parentUserIdx: Int, direction: Int) {
-        val s = _uiState.value
-        val chat = s.activeChat ?: return
-        if (chat.id in s.streamingChatIds) return
+        val chat = currentActiveChat() ?: return
+        if (chat.id in _streamingChatIds.value) return
         val key = parentUserIdx.toString()
         val branches = chat.branches[key]?.toMutableList() ?: return
         if (branches.isEmpty()) return
@@ -698,36 +906,36 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             branchActive = chat.branchActive + (key to active),
             liveReplies = liveReplies,
         )
-        replaceChatInState(updated, persist = !updated.incognito)
+        replaceChatInState(updated, persist = !updated.incognito, updateSummary = false)
     }
 
     fun toggleSourcesOpen(msgIndex: Int) {
-        val chat = _uiState.value.activeChat ?: return
+        val chat = currentActiveChat() ?: return
         val msg = chat.messages.getOrNull(msgIndex) ?: return
         val nextMsgs = chat.messages.toMutableList()
         nextMsgs[msgIndex] = msg.copy(sourcesOpen = !msg.sourcesOpen)
-        replaceChatInState(chat.copy(messages = nextMsgs), persist = !chat.incognito)
+        replaceChatInState(chat.copy(messages = nextMsgs), persist = !chat.incognito, updateSummary = false)
     }
 
     fun expandSources(msgIndex: Int) {
-        val chat = _uiState.value.activeChat ?: return
+        val chat = currentActiveChat() ?: return
         val msg = chat.messages.getOrNull(msgIndex) ?: return
         if (msg.sourcesOpen) return
         val nextMsgs = chat.messages.toMutableList()
         nextMsgs[msgIndex] = msg.copy(sourcesOpen = true)
-        replaceChatInState(chat.copy(messages = nextMsgs), persist = !chat.incognito)
+        replaceChatInState(chat.copy(messages = nextMsgs), persist = !chat.incognito, updateSummary = false)
     }
 
     // ---- Send & Streaming Engine ----
 
     fun sendMessage(rawOpts: SendOptions = SendOptions()) {
-        val s = _uiState.value
-        val activeBefore = s.activeChat
-        if (activeBefore != null && activeBefore.id in s.streamingChatIds) return
+        val activeBefore = currentActiveChat()
+        if (activeBefore != null && activeBefore.id in _streamingChatIds.value) return
 
+        val cs = _composerState.value
         var opts = rawOpts
-        var text = s.composerText.trim()
-        val pending = s.pendingFiles
+        var text = cs.text.trim()
+        val pending = cs.pendingFiles
 
         val slashSearch = searchCommandQuery(text)
         if (slashSearch != null) {
@@ -742,7 +950,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!opts.skipUserPush && text.isEmpty() && pending.isEmpty()) return
 
-        val settings = s.settings
+        val settings = _settings.value
         if (settings.apiEndpoint.isBlank()) {
             showToast("Set your API endpoint in Settings first")
             return
@@ -761,13 +969,13 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        var chat = activeBefore ?: createChat(asIncognito = s.incognito)
-        val currentWebSearch = s.webSearch
-        val currentCodeMode = s.codeMode
-        val currentTemplate = s.activeTemplate
+        var chat = activeBefore ?: createChat(asIncognito = _incognito.value)
+        val currentWebSearch = cs.webSearch
+        val currentCodeMode = cs.codeMode
+        val currentTemplate = cs.activeTemplate
 
         val now = System.currentTimeMillis()
-        var userApiContent: kotlinx.serialization.json.JsonElement? = null
+        var userApiContent: JsonElement? = null
         if (!opts.skipUserPush) {
             val payload = buildUserMessagePayload(text, pending, activeTemplate = currentTemplate)
             userApiContent = payload.apiContent
@@ -813,69 +1021,24 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             initialLabel = initialLabel,
         )
         val assistantIndex = chat.messages.size
+        val chatSnapshotForWire = chat.messages
         chat = chat.copy(messages = chat.messages + assistantPlaceholder)
-        replaceChatInState(chat, persist = !chat.incognito)
 
-        _uiState.update {
+        _composerState.update {
             it.copy(
-                composerText = if (opts.skipUserPush) it.composerText else "",
+                text = if (opts.skipUserPush) it.text else "",
                 pendingFiles = if (opts.skipUserPush) it.pendingFiles else emptyList(),
                 webSearch = false,
                 codeMode = false,
                 activeTemplate = null,
-                streamingChatIds = it.streamingChatIds + chat.id,
-                liveStatusLabels = it.liveStatusLabels + (chat.id to initialLabel),
             )
         }
+        _streamingChatIds.update { it + chat.id }
+        _streamingMessages.update { it + (chat.id to assistantPlaceholder) }
+        _liveStatusLabels.update { it + (chat.id to initialLabel) }
+        replaceChatInState(chat, persist = !chat.incognito, updateSummary = true, resort = true)
 
-        // Build wire history
-        val historyMessages = mutableListOf<JsonObject>()
-        val prior = chat.messages.dropLast(1).filter { m ->
-            m.role == "user" || (m.role == "assistant" && (m.content.isNotEmpty() || !m.steps.isNullOrEmpty()))
-        }
-        prior.forEach { historyMessages += messageToApiMessages(it) }
-        if (!opts.skipUserPush && userApiContent != null) {
-            val lastUser = buildJsonObject {
-                put("role", "user")
-                put("content", userApiContent)
-            }
-            if (historyMessages.isEmpty() || historyMessages.last()["role"]?.toString() != "\"user\"") {
-                historyMessages += lastUser
-            } else {
-                historyMessages[historyMessages.lastIndex] = lastUser
-            }
-        }
-
-        val wireMessages = mutableListOf<JsonObject>()
         val agentActive = chat.agentMode && settings.agentAvailable()
-        if (agentActive) {
-            wireMessages += buildJsonObject {
-                put("role", "system")
-                put("content", OmniCatalog.AGENT_SYSTEM_PROMPT)
-            }
-        }
-        opts.lengthHint?.let { hintKey ->
-            OmniCatalog.LENGTH_HINTS[hintKey]?.let { hint ->
-                wireMessages += buildJsonObject {
-                    put("role", "system")
-                    put("content", hint)
-                }
-            }
-        }
-        if (settings.systemPrompt.isNotBlank()) {
-            wireMessages += buildJsonObject {
-                put("role", "system")
-                put("content", settings.systemPrompt)
-            }
-        }
-        if (currentCodeMode) {
-            wireMessages += buildJsonObject {
-                put("role", "system")
-                put("content", OmniCatalog.CODE_MODE_SYSTEM_PROMPT)
-            }
-        }
-        wireMessages += historyMessages
-
         val requestMaxTokens = if (opts.lengthHint == "long") {
             (settings.maxTokens * 2).coerceIn(settings.maxTokens, 32768)
         } else {
@@ -905,8 +1068,20 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         val effectiveEffort = opts.effort ?: settings.effort
         val chatId = chat.id
         val isIncognitoChat = chat.incognito
+        val skipUserPush = opts.skipUserPush
+        val lengthHint = opts.lengthHint
 
         val job = viewModelScope.launch(Dispatchers.Default) {
+            // Build wire JSON history off the main thread
+            val wireMessages = buildWireMessages(
+                priorMessages = chatSnapshotForWire,
+                skipUserPush = skipUserPush,
+                userApiContent = userApiContent,
+                agentActive = agentActive,
+                lengthHint = lengthHint,
+                systemPrompt = settings.systemPrompt,
+                codeMode = currentCodeMode,
+            )
             runStreamingConversation(
                 chatId = chatId,
                 isIncognitoChat = isIncognitoChat,
@@ -927,6 +1102,64 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         streamJobs[chatId] = job
     }
 
+    private fun buildWireMessages(
+        priorMessages: List<ChatMessage>,
+        skipUserPush: Boolean,
+        userApiContent: JsonElement?,
+        agentActive: Boolean,
+        lengthHint: String?,
+        systemPrompt: String,
+        codeMode: Boolean,
+    ): List<JsonObject> {
+        val historyMessages = ArrayList<JsonObject>(priorMessages.size + 1)
+        for (m in priorMessages) {
+            if (m.role == "user" || (m.role == "assistant" && (m.content.isNotEmpty() || !m.steps.isNullOrEmpty()))) {
+                historyMessages += messageToApiMessages(m)
+            }
+        }
+        if (!skipUserPush && userApiContent != null) {
+            val lastUser = buildJsonObject {
+                put("role", "user")
+                put("content", userApiContent)
+            }
+            if (historyMessages.isEmpty() || historyMessages.last()["role"]?.toString() != "\"user\"") {
+                historyMessages += lastUser
+            } else {
+                historyMessages[historyMessages.lastIndex] = lastUser
+            }
+        }
+
+        val wireMessages = ArrayList<JsonObject>(historyMessages.size + 4)
+        if (agentActive) {
+            wireMessages += buildJsonObject {
+                put("role", "system")
+                put("content", OmniCatalog.AGENT_SYSTEM_PROMPT)
+            }
+        }
+        lengthHint?.let { hintKey ->
+            OmniCatalog.LENGTH_HINTS[hintKey]?.let { hint ->
+                wireMessages += buildJsonObject {
+                    put("role", "system")
+                    put("content", hint)
+                }
+            }
+        }
+        if (systemPrompt.isNotBlank()) {
+            wireMessages += buildJsonObject {
+                put("role", "system")
+                put("content", systemPrompt)
+            }
+        }
+        if (codeMode) {
+            wireMessages += buildJsonObject {
+                put("role", "system")
+                put("content", OmniCatalog.CODE_MODE_SYSTEM_PROMPT)
+            }
+        }
+        wireMessages += historyMessages
+        return wireMessages
+    }
+
     private suspend fun runStreamingConversation(
         chatId: String,
         isIncognitoChat: Boolean,
@@ -943,7 +1176,28 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         effectiveEffort: String,
         agentActive: Boolean,
     ) {
-        var assistantMsg = initialAssistant
+        val bufLock = Any()
+        val contentBuf = StringBuilder(256).apply { append(initialAssistant.content) }
+        val thinkingBuf = StringBuilder(256).apply { append(initialAssistant.thinking) }
+        var thinkingComplete = initialAssistant.thinkingComplete
+        var currentSearch = initialAssistant.search
+        var currentSteps = initialAssistant.steps
+        val initialLabel = initialAssistant.initialLabel
+
+        fun snapshotAssistant(): ChatMessage = synchronized(bufLock) {
+            ChatMessage(
+                role = "assistant",
+                content = contentBuf.toString(),
+                thinking = thinkingBuf.toString(),
+                thinkingComplete = thinkingComplete,
+                search = currentSearch,
+                steps = currentSteps,
+                initialLabel = initialLabel,
+            )
+        }
+
+        activeStreamCheckpoints[chatId] = { assistantIndex to snapshotAssistant() }
+
         val currentMessages = initialMessages.toMutableList()
         var includeTools = agentActive
         val runStartMs = nowMonoMs()
@@ -953,36 +1207,60 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         var lastStopReason: String? = null
         val thinkKey = settings.thinkModelKey()
 
+        val pushLock = Any()
         var lastUiPushMs = 0.0
         var trailingPushJob: Job? = null
 
-        fun pushAssistantUpdate(force: Boolean = false, persist: Boolean = false) {
-            if (force || persist) {
-                trailingPushJob?.cancel()
-                trailingPushJob = null
-                lastUiPushMs = nowMonoMs()
-                updateAssistantMessage(chatId, isIncognitoChat, assistantIndex, assistantMsg, persist = persist)
-                return
+        fun emitSnapshot(snapshot: ChatMessage, persist: Boolean) {
+            // Regular streaming ticks only emit into _streamingMessages so historical
+            // bubbles, composer, toolbar, and sidebar experience zero recompositions.
+            _streamingMessages.update { it + (chatId to snapshot) }
+            if (persist) {
+                commitAssistantToChat(chatId, isIncognitoChat, assistantIndex, snapshot, persist = true)
             }
-            val now = nowMonoMs()
-            val elapsed = now - lastUiPushMs
-            if (elapsed >= STREAM_UI_FRAME_MS) {
+        }
+
+        fun pushAssistantUpdate(force: Boolean = false, persist: Boolean = false) {
+            var immediateSnapshot: ChatMessage? = null
+            synchronized(pushLock) {
+                if (force || persist) {
+                    trailingPushJob?.cancel()
+                    trailingPushJob = null
+                    lastUiPushMs = nowMonoMs()
+                    immediateSnapshot = snapshotAssistant()
+                } else {
+                    val now = nowMonoMs()
+                    val elapsed = now - lastUiPushMs
+                    if (elapsed >= STREAM_UI_FRAME_MS) {
+                        trailingPushJob?.cancel()
+                        trailingPushJob = null
+                        lastUiPushMs = now
+                        immediateSnapshot = snapshotAssistant()
+                    } else if (trailingPushJob?.isActive != true) {
+                        val waitMs = (STREAM_UI_FRAME_MS - elapsed).toLong().coerceAtLeast(8L)
+                        trailingPushJob = viewModelScope.launch(Dispatchers.Default) {
+                            delay(waitMs)
+                            val delayedSnap = synchronized(pushLock) {
+                                lastUiPushMs = nowMonoMs()
+                                snapshotAssistant()
+                            }
+                            emitSnapshot(delayedSnap, persist = false)
+                        }
+                    }
+                }
+            }
+            immediateSnapshot?.let { emitSnapshot(it, persist = persist) }
+        }
+
+        fun cancelTrailingPush() {
+            synchronized(pushLock) {
                 trailingPushJob?.cancel()
                 trailingPushJob = null
-                lastUiPushMs = now
-                updateAssistantMessage(chatId, isIncognitoChat, assistantIndex, assistantMsg, persist = false)
-            } else if (trailingPushJob?.isActive != true) {
-                val waitMs = (STREAM_UI_FRAME_MS - elapsed).toLong().coerceAtLeast(8L)
-                trailingPushJob = viewModelScope.launch(Dispatchers.Default) {
-                    delay(waitMs)
-                    lastUiPushMs = nowMonoMs()
-                    updateAssistantMessage(chatId, isIncognitoChat, assistantIndex, assistantMsg, persist = false)
-                }
             }
         }
 
         fun setStatusLabel(label: String) {
-            _uiState.update { it.copy(liveStatusLabels = it.liveStatusLabels + (chatId to label)) }
+            _liveStatusLabels.update { it + (chatId to label) }
         }
 
         fun buildRequestObject(): JsonObject = buildJsonObject {
@@ -1020,7 +1298,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             val pendingTools = linkedMapOf<Int, PendingTool>()
             val toolOrder = mutableListOf<Int>()
 
-            val latestSettings = _uiState.value.settings
+            val latestSettings = _settings.value
             val presumeOpen = latestSettings.implicitThinkModels[thinkKey] == true
             val thinkSplit = ThinkSplitter(presumeOpen = presumeOpen)
             var thinkSettled = false
@@ -1036,33 +1314,35 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
 
             fun applyVisibleDelta(raw: String) {
                 val split = thinkSplit.feed(raw)
-                val showThinking = _uiState.value.settings.thinking
+                val showThinking = _settings.value.thinking
                 if (split.reclaim) {
-                    val curSettings = _uiState.value.settings
+                    val curSettings = _settings.value
                     if (curSettings.implicitThinkModels[thinkKey] != true) {
                         val updatedMap = curSettings.implicitThinkModels + (thinkKey to true)
                         persistSettings(curSettings.copy(implicitThinkModels = updatedMap))
                     }
-                    if (assistantMsg.content.isNotEmpty()) {
-                        assistantMsg = assistantMsg.copy(
-                            thinking = if (showThinking) assistantMsg.thinking + assistantMsg.content else assistantMsg.thinking,
-                            content = "",
-                        )
+                }
+                synchronized(bufLock) {
+                    if (split.reclaim && contentBuf.isNotEmpty()) {
+                        if (showThinking) thinkingBuf.append(contentBuf)
+                        contentBuf.setLength(0)
                     }
-                }
-                if (split.think.isNotEmpty() && showThinking) {
-                    assistantMsg = assistantMsg.copy(thinking = assistantMsg.thinking + split.think)
-                }
-                if (split.closed) {
-                    assistantMsg = assistantMsg.copy(thinkingComplete = true)
-                }
-                if (split.text.isNotEmpty()) {
-                    val nextComplete = if (assistantMsg.thinking.isNotEmpty() && !assistantMsg.thinkingComplete) true else assistantMsg.thinkingComplete
-                    val visible = if (assistantMsg.content.isNotEmpty()) split.text else split.text.trimStart()
-                    assistantMsg = assistantMsg.copy(
-                        content = assistantMsg.content + visible,
-                        thinkingComplete = nextComplete,
-                    )
+                    if (split.think.isNotEmpty() && showThinking) {
+                        thinkingBuf.append(split.think)
+                    }
+                    if (split.closed) {
+                        thinkingComplete = true
+                    }
+                    if (split.text.isNotEmpty()) {
+                        if (thinkingBuf.isNotEmpty() && !thinkingComplete) {
+                            thinkingComplete = true
+                        }
+                        if (contentBuf.isEmpty()) {
+                            contentBuf.append(split.text.trimStart())
+                        } else {
+                            contentBuf.append(split.text)
+                        }
+                    }
                 }
                 if (split.text.isNotEmpty() || split.think.isNotEmpty() || split.reclaim) {
                     pushAssistantUpdate()
@@ -1072,51 +1352,56 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             fun settleThinkSplitter(interrupted: Boolean) {
                 if (thinkSettled) return
                 thinkSettled = true
-                val showThinking = _uiState.value.settings.thinking
+                val showThinking = _settings.value.thinking
                 if (interrupted && thinkSplit.isInThought()) {
                     val rest = thinkSplit.buf
                     thinkSplit.buf = ""
                     if (rest.isNotEmpty() && showThinking) {
-                        assistantMsg = assistantMsg.copy(thinking = assistantMsg.thinking + rest)
+                        synchronized(bufLock) { thinkingBuf.append(rest) }
                     }
                     pushAssistantUpdate(force = true)
                     return
                 }
                 val tail = thinkSplit.flush()
                 if (tail.unpresume) {
-                    val curSettings = _uiState.value.settings
+                    val curSettings = _settings.value
                     if (curSettings.implicitThinkModels.containsKey(thinkKey)) {
                         persistSettings(curSettings.copy(implicitThinkModels = curSettings.implicitThinkModels - thinkKey))
                     }
-                    val restored = assistantMsg.thinking + tail.text
-                    val nextContent = if (assistantMsg.content.isNotEmpty()) {
-                        assistantMsg.content + restored
-                    } else {
-                        restored.trimStart()
+                    synchronized(bufLock) {
+                        val restored = thinkingBuf.toString() + tail.text
+                        thinkingBuf.setLength(0)
+                        if (contentBuf.isEmpty()) {
+                            contentBuf.append(restored.trimStart())
+                        } else {
+                            contentBuf.append(restored)
+                        }
                     }
-                    assistantMsg = assistantMsg.copy(thinking = "", content = nextContent)
                 } else {
-                    val nextThinking = if (tail.think.isNotEmpty() && showThinking) {
-                        assistantMsg.thinking + tail.think
-                    } else assistantMsg.thinking
-                    val nextContent = if (tail.text.isNotEmpty()) assistantMsg.content + tail.text else assistantMsg.content
-                    assistantMsg = assistantMsg.copy(thinking = nextThinking, content = nextContent)
+                    synchronized(bufLock) {
+                        if (tail.think.isNotEmpty() && showThinking) {
+                            thinkingBuf.append(tail.think)
+                        }
+                        if (tail.text.isNotEmpty()) {
+                            contentBuf.append(tail.text)
+                        }
+                    }
                 }
                 pushAssistantUpdate(force = true)
             }
 
             try {
                 workerClient.streamChat(settings, reqObj).collect { event ->
-                    val showThinking = _uiState.value.settings.thinking
+                    val showThinking = _settings.value.thinking
                     if (!event.thinkingDelta.isNullOrEmpty()) {
                         markToken(visible = false)
                         if (showThinking) {
-                            assistantMsg = assistantMsg.copy(thinking = assistantMsg.thinking + event.thinkingDelta)
+                            synchronized(bufLock) { thinkingBuf.append(event.thinkingDelta) }
                             pushAssistantUpdate()
                         }
                     }
                     if (event.thinkingDone) {
-                        assistantMsg = assistantMsg.copy(thinkingComplete = true)
+                        synchronized(bufLock) { thinkingComplete = true }
                     }
                     if (!event.delta.isNullOrEmpty()) {
                         markToken(visible = true)
@@ -1166,8 +1451,11 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                     event.stopReason?.let { lastStopReason = it }
 
                     event.search?.let { srch ->
-                        assistantMsg = assistantMsg.copy(search = srch)
-                        if (assistantMsg.content.isEmpty()) {
+                        val contentEmpty = synchronized(bufLock) {
+                            currentSearch = srch
+                            contentBuf.isEmpty()
+                        }
+                        if (contentEmpty) {
                             if (srch.sources.isNotEmpty()) {
                                 val qPart = if (srch.query.isNotEmpty()) "\u201c${srch.query.take(60)}\u201d \u00b7 " else ""
                                 val cachedNote = if (srch.cached) " \u00b7 cached" else ""
@@ -1218,11 +1506,11 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             var step = 0
 
             while (true) {
-                val turnTextStart = assistantMsg.content.length
+                val turnTextStart = synchronized(bufLock) { contentBuf.length }
                 val calls = runOneTurn(buildRequestObject())
                 if (calls.isEmpty()) break
 
-                val turnText = assistantMsg.content.substring(turnTextStart)
+                val turnText = synchronized(bufLock) { contentBuf.substring(turnTextStart) }
                 val capped = step >= maxSteps
                 val results = mutableListOf<ToolResultRecord>()
 
@@ -1247,11 +1535,10 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val toolStep = ToolStep(text = turnText, calls = calls, results = results)
-                val nextSteps = (assistantMsg.steps ?: emptyList()) + toolStep
-                assistantMsg = assistantMsg.copy(
-                    steps = nextSteps,
-                    content = assistantMsg.content.substring(0, turnTextStart),
-                )
+                synchronized(bufLock) {
+                    currentSteps = (currentSteps ?: emptyList()) + toolStep
+                    contentBuf.setLength(turnTextStart)
+                }
                 pushAssistantUpdate(force = true, persist = !isIncognitoChat)
 
                 currentMessages += stepToApiMessages(toolStep)
@@ -1259,100 +1546,125 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                 step++
             }
 
-            trailingPushJob?.cancel()
+            cancelTrailingPush()
+            val baseSnapshot = snapshotAssistant()
             val finalMetrics = MetricsCalculator.finalizeMetrics(
                 runStartMs = runStartMs,
                 nowMs = nowMonoMs(),
                 turnRecords = turnRecords,
                 requestMessages = currentMessages,
-                assistantMsg = assistantMsg,
+                assistantMsg = baseSnapshot,
                 contextWindow = settings.contextWindow(),
                 toolMs = totalToolMs,
                 toolCalls = totalToolCalls,
                 stopReason = lastStopReason,
                 partial = false,
             )
-            assistantMsg = assistantMsg.copy(
+            val finalMsg = baseSnapshot.copy(
                 thinkingComplete = true,
-                content = if (assistantMsg.content.isEmpty() && assistantMsg.steps.isNullOrEmpty()) {
+                content = if (baseSnapshot.content.isEmpty() && baseSnapshot.steps.isNullOrEmpty()) {
                     "(No response received)"
-                } else assistantMsg.content,
+                } else baseSnapshot.content,
                 metrics = finalMetrics,
                 inTokens = finalMetrics.inputTokens,
                 outTokens = finalMetrics.outputTokens,
             )
-            finalizeChatMetricsAndPersist(chatId, isIncognitoChat, assistantIndex, assistantMsg, finalMetrics)
+            finalizeChatMetricsAndPersist(chatId, isIncognitoChat, assistantIndex, finalMsg, finalMetrics)
         } catch (ce: CancellationException) {
             withContext(NonCancellable) {
-                trailingPushJob?.cancel()
-                val keepOpen = assistantMsg.thinking.isNotEmpty() && !assistantMsg.thinkingComplete
-                val partialContent = assistantMsg.content.ifEmpty { "*(Generation stopped)*" }
+                cancelTrailingPush()
+                val baseSnapshot = snapshotAssistant()
+                val keepOpen = baseSnapshot.thinking.isNotEmpty() && !baseSnapshot.thinkingComplete
+                val partialContent = baseSnapshot.content.ifEmpty { "*(Generation stopped)*" }
                 val partialMetrics = MetricsCalculator.finalizeMetrics(
                     runStartMs = runStartMs,
                     nowMs = nowMonoMs(),
                     turnRecords = turnRecords,
                     requestMessages = currentMessages,
-                    assistantMsg = assistantMsg.copy(content = partialContent),
+                    assistantMsg = baseSnapshot.copy(content = partialContent),
                     contextWindow = settings.contextWindow(),
                     toolMs = totalToolMs,
                     toolCalls = totalToolCalls,
                     stopReason = lastStopReason,
                     partial = true,
                 )
-                assistantMsg = assistantMsg.copy(
+                val finalMsg = baseSnapshot.copy(
                     content = partialContent,
                     thinkingComplete = !keepOpen,
                     metrics = partialMetrics,
                     inTokens = partialMetrics.inputTokens,
                     outTokens = partialMetrics.outputTokens,
                 )
-                finalizeChatMetricsAndPersist(chatId, isIncognitoChat, assistantIndex, assistantMsg, partialMetrics)
+                finalizeChatMetricsAndPersist(chatId, isIncognitoChat, assistantIndex, finalMsg, partialMetrics)
             }
         } catch (e: Exception) {
-            trailingPushJob?.cancel()
+            cancelTrailingPush()
+            val baseSnapshot = snapshotAssistant()
             val shown = WorkerStreamParser.friendlyErrorText(e.message)
-            val errContent = assistantMsg.content.ifEmpty { "Error: $shown" }
+            val errContent = baseSnapshot.content.ifEmpty { "Error: $shown" }
             val partialMetrics = MetricsCalculator.finalizeMetrics(
                 runStartMs = runStartMs,
                 nowMs = nowMonoMs(),
                 turnRecords = turnRecords,
                 requestMessages = currentMessages,
-                assistantMsg = assistantMsg.copy(content = errContent),
+                assistantMsg = baseSnapshot.copy(content = errContent),
                 contextWindow = settings.contextWindow(),
                 toolMs = totalToolMs,
                 toolCalls = totalToolCalls,
                 stopReason = lastStopReason,
                 partial = true,
             )
-            assistantMsg = assistantMsg.copy(
+            val finalMsg = baseSnapshot.copy(
                 content = errContent,
                 thinkingComplete = true,
                 metrics = partialMetrics,
                 inTokens = partialMetrics.inputTokens,
                 outTokens = partialMetrics.outputTokens,
             )
-            finalizeChatMetricsAndPersist(chatId, isIncognitoChat, assistantIndex, assistantMsg, partialMetrics)
-            if (_uiState.value.activeChat?.id == chatId) {
+            finalizeChatMetricsAndPersist(chatId, isIncognitoChat, assistantIndex, finalMsg, partialMetrics)
+            if (currentActiveChat()?.id == chatId) {
                 showToast(shown.ifBlank { "Failed to reach endpoint" })
             }
         } finally {
             withContext(NonCancellable) {
-                trailingPushJob?.cancel()
+                cancelTrailingPush()
+                activeStreamCheckpoints.remove(chatId)
                 streamJobs.remove(chatId)
                 killSandboxSuspend(chatId)
-                _uiState.update {
-                    it.copy(
-                        streamingChatIds = it.streamingChatIds - chatId,
-                        liveStatusLabels = it.liveStatusLabels - chatId,
-                    )
-                }
+                _streamingChatIds.update { it - chatId }
+                _streamingMessages.update { it - chatId }
+                _liveStatusLabels.update { it - chatId }
+                refreshSidebarState()
+                refreshActiveChatState()
             }
         }
     }
 
     fun stopGeneration() {
-        val id = _uiState.value.activeChat?.id ?: return
+        val id = currentActiveChat()?.id ?: return
         streamJobs[id]?.cancel()
+    }
+
+    /**
+     * Checkpoints any in-flight non-incognito streamed responses to Room when
+     * the activity pauses/stops, without interrupting active streaming or
+     * writing on every streamed token.
+     */
+    fun persistActiveStreams() {
+        if (activeStreamCheckpoints.isEmpty()) return
+        val snapshots = activeStreamCheckpoints.entries.mapNotNull { (chatId, provider) ->
+            val chat = getLoadedChat(chatId) ?: return@mapNotNull null
+            if (chat.incognito) return@mapNotNull null
+            val (msgIdx, msg) = provider()
+            if (msgIdx !in chat.messages.indices) return@mapNotNull null
+            val nextMsgs = chat.messages.toMutableList()
+            nextMsgs[msgIdx] = msg
+            chat.copy(messages = nextMsgs)
+        }
+        if (snapshots.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+            chatRepo.saveChats(snapshots)
+        }
     }
 
     // ---- Sandbox Lifecycle ----
@@ -1372,7 +1684,7 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive) {
                 delay(intervalMs)
                 val sb = sandboxes[chatId] ?: break
-                workerClient.sandboxKeepalive(_uiState.value.settings, sb)
+                workerClient.sandboxKeepalive(_settings.value, sb)
             }
         }
     }
@@ -1380,13 +1692,13 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun killSandboxSuspend(chatId: String) {
         keepaliveJobs.remove(chatId)?.cancel()
         val sb = sandboxes.remove(chatId) ?: return
-        workerClient.sandboxKill(_uiState.value.settings, sb)
+        workerClient.sandboxKill(_settings.value, sb)
     }
 
     private fun killSandboxAsync(chatId: String) {
         keepaliveJobs.remove(chatId)?.cancel()
         val sb = sandboxes.remove(chatId) ?: return
-        val curSettings = _uiState.value.settings
+        val curSettings = _settings.value
         viewModelScope.launch(Dispatchers.IO + NonCancellable) {
             workerClient.sandboxKill(curSettings, sb)
         }
@@ -1394,18 +1706,33 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Backup Import / Export ----
 
-    fun buildChatsExportJson(): Pair<String, Int> {
-        val persisted = _uiState.value.chats.filter { !it.incognito }
-        val jsonStr = BackupManager.exportChatsJson(persisted, _uiState.value.activeChatId)
-        return jsonStr to persisted.size
+    suspend fun buildChatsExportJsonAsync(): Pair<String, Int> = withContext(Dispatchers.IO) {
+        val persistedFromDb = chatRepo.loadAllChats()
+        val merged = LinkedHashMap<String, Chat>(persistedFromDb.size + 4)
+        for (c in persistedFromDb) merged[c.id] = c
+        for (c in snapshotLoadedChats()) {
+            if (!c.incognito) merged[c.id] = c
+        }
+        for ((chatId, provider) in activeStreamCheckpoints) {
+            val base = merged[chatId] ?: continue
+            val (idx, msg) = provider()
+            if (idx in base.messages.indices) {
+                val nextMsgs = base.messages.toMutableList()
+                nextMsgs[idx] = msg
+                merged[chatId] = base.copy(messages = nextMsgs)
+            }
+        }
+        val persisted = merged.values.filter { !it.incognito }.sortedWith(ChatComparator)
+        val activeId = _activeChatId.value
+        withContext(Dispatchers.Default) {
+            val jsonStr = BackupManager.exportChatsJson(persisted, activeId)
+            jsonStr to persisted.size
+        }
     }
-
-    suspend fun buildChatsExportJsonAsync(): Pair<String, Int> =
-        withContext(Dispatchers.Default) { buildChatsExportJson() }
 
     fun importChatsFromJson(raw: String) {
         viewModelScope.launch(Dispatchers.Default) {
-            val existingIds = _uiState.value.chats.map { it.id }.toSet()
+            val existingIds = _chatSummaries.value.mapTo(HashSet()) { it.id }
             when (val result = BackupManager.importChatsJson(raw, existingIds)) {
                 is ChatImportResult.Error -> showToast(result.message)
                 is ChatImportResult.Success -> {
@@ -1413,13 +1740,23 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                         showToast("No new chats to import (all already exist)")
                         return@launch
                     }
-                    val merged = (result.newChats + _uiState.value.chats).sortedWith(ChatComparator)
-                    val nextActive = _uiState.value.activeChatId ?: merged.firstOrNull()?.id
-                    _uiState.update { it.copy(chats = merged, activeChatId = nextActive) }
-                    result.newChats.forEach { chatRepo.saveChat(it) }
-                    if (nextActive != null && !_uiState.value.incognito) {
+                    chatRepo.saveChats(result.newChats)
+                    val newSummaries = result.newChats.map { it.toSummary() }
+                    val mergedSummaries = (newSummaries + _chatSummaries.value).sortedWith(ChatSummaryComparator)
+                    _chatSummaries.value = mergedSummaries
+
+                    val nextActive = _activeChatId.value ?: mergedSummaries.firstOrNull()?.id
+                    val needActive = nextActive != null && getLoadedChat(nextActive) == null
+                    if (needActive) {
+                        result.newChats.firstOrNull { it.id == nextActive }?.let { putLoadedChat(it) }
+                    }
+                    _activeChatId.value = nextActive
+                    if (nextActive != null && !_incognito.value) {
                         settingsStore.saveActiveChatId(nextActive)
                     }
+                    refreshSidebarState()
+                    refreshActiveChatState()
+
                     val n = result.newChats.size
                     showToast("Imported $n chat${if (n != 1) "s" else ""}", isInfo = true)
                 }
@@ -1427,13 +1764,13 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun buildSettingsExportJson(settingsToExport: OmniSettings = _uiState.value.settings): String {
+    fun buildSettingsExportJson(settingsToExport: OmniSettings = _settings.value): String {
         val norm = settingsToExport.normalized()
         persistSettings(norm)
         return BackupManager.exportSettingsJson(norm)
     }
 
-    suspend fun buildSettingsExportJsonAsync(settingsToExport: OmniSettings = _uiState.value.settings): String =
+    suspend fun buildSettingsExportJsonAsync(settingsToExport: OmniSettings = _settings.value): String =
         withContext(Dispatchers.Default) { buildSettingsExportJson(settingsToExport) }
 
     fun prepareSettingsImport(raw: String) {
@@ -1441,27 +1778,130 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             when (val result = BackupManager.importSettingsJson(raw)) {
                 is SettingsImportResult.Error -> showToast(result.message)
                 is SettingsImportResult.Success -> {
-                    _uiState.update { it.copy(pendingSettingsImport = result.settings) }
+                    _overlayState.update { it.copy(pendingSettingsImport = result.settings) }
                 }
             }
         }
     }
 
     fun confirmSettingsImport() {
-        val incoming = _uiState.value.pendingSettingsImport ?: return
+        val incoming = _overlayState.value.pendingSettingsImport ?: return
         persistSettings(incoming)
-        _uiState.update { it.copy(pendingSettingsImport = null) }
+        _overlayState.update { it.copy(pendingSettingsImport = null) }
         showToast("Settings imported", isInfo = true)
     }
 
     fun cancelSettingsImport() {
-        _uiState.update { it.copy(pendingSettingsImport = null) }
+        _overlayState.update { it.copy(pendingSettingsImport = null) }
     }
 
     // ---- Internal State Helpers ----
 
+    private fun getLoadedChat(id: String): Chat? = synchronized(loadedChatsLock) { loadedChats[id] }
+
+    private fun putLoadedChat(chat: Chat) = synchronized(loadedChatsLock) {
+        loadedChats[chat.id] = chat
+        if (loadedChats.size > MAX_CACHED_CHATS) {
+            val activeId = _activeChatId.value
+            val streaming = _streamingChatIds.value
+            val it = loadedChats.entries.iterator()
+            while (loadedChats.size > MAX_CACHED_CHATS && it.hasNext()) {
+                val entry = it.next()
+                if (entry.key != activeId && entry.key != chat.id && entry.key !in streaming) {
+                    it.remove()
+                }
+            }
+        }
+    }
+
+    private fun removeLoadedChat(id: String) = synchronized(loadedChatsLock) {
+        loadedChats.remove(id)
+    }
+
+    private fun snapshotLoadedChats(): List<Chat> = synchronized(loadedChatsLock) {
+        loadedChats.values.toList()
+    }
+
+    private fun currentActiveChat(): Chat? =
+        if (_incognito.value) _incognitoChat.value
+        else _activeChatId.value?.let { getLoadedChat(it) }
+
+    private fun refreshActiveChatState() {
+        val chat = currentActiveChat()
+        val streaming = chat != null && chat.id in _streamingChatIds.value
+        _activeChatState.value = if (chat == null) {
+            ActiveChatUiState()
+        } else {
+            ActiveChatUiState(
+                chatId = chat.id,
+                messages = chat.messages,
+                branches = chat.branches,
+                branchActive = chat.branchActive,
+                agentMode = chat.agentMode,
+                isStreaming = streaming,
+                displayMetrics = MetricsCalculator.chatDisplayMetrics(chat),
+                chatTokenTotals = MetricsCalculator.chatTokenTotals(chat),
+            )
+        }
+    }
+
+    private fun refreshSidebarState() {
+        val q = _sidebarSearchQuery.value
+        val incognito = _incognito.value
+        val activeId = _activeChatId.value
+        val incTitle = _incognitoChat.value?.title
+        val streaming = _streamingChatIds.value
+        if (q.isNotBlank() && !incognito) {
+            val summaryMap = _chatSummaries.value.associateBy { it.id }
+            _sidebarState.update { current ->
+                val syncedItems = current.items.mapNotNull { item ->
+                    val s = summaryMap[item.id] ?: return@mapNotNull null
+                    item.copy(title = s.title, isPinned = s.pinnedAt != null)
+                }
+                current.copy(
+                    items = syncedItems,
+                    activeChatId = activeId,
+                    incognito = false,
+                    incognitoTitle = incTitle,
+                    streamingChatIds = streaming,
+                    searchQuery = q,
+                )
+            }
+            return
+        }
+        val items = _chatSummaries.value.map { s ->
+            SidebarChatItem(
+                id = s.id,
+                title = s.title,
+                isPinned = s.pinnedAt != null,
+                snippet = null,
+            )
+        }
+        _sidebarState.value = SidebarUiState(
+            items = items,
+            activeChatId = activeId,
+            incognito = incognito,
+            incognitoTitle = incTitle,
+            streamingChatIds = streaming,
+            searchQuery = q,
+        )
+    }
+
+    private fun upsertSummary(summary: ChatSummary, resort: Boolean) {
+        _chatSummaries.update { list ->
+            val exists = list.any { it.id == summary.id }
+            val next = if (exists) {
+                list.map { if (it.id == summary.id) summary else it }
+            } else {
+                listOf(summary) + list
+            }
+            if (resort) next.sortedWith(ChatSummaryComparator) else next
+        }
+        refreshSidebarState()
+    }
+
     private fun persistSettings(next: OmniSettings) {
-        _uiState.update { it.copy(settings = next) }
+        _settings.value = next
         viewModelScope.launch { settingsStore.saveSettings(next) }
     }
 
@@ -1469,58 +1909,57 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsStore.saveActiveChatId(id) }
     }
 
-    private fun updatePersistedChat(chat: Chat) {
-        replaceChatInState(chat, persist = !chat.incognito)
-    }
-
-    private fun replaceChatInState(chat: Chat, persist: Boolean) {
-        _uiState.update { s ->
-            if (chat.incognito) {
-                s.copy(incognitoChat = chat)
-            } else {
-                val exists = s.chats.any { it.id == chat.id }
-                val updatedList = if (exists) {
-                    s.chats.map { if (it.id == chat.id) chat else it }
-                } else {
-                    listOf(chat) + s.chats
-                }.sortedWith(ChatComparator)
-                s.copy(chats = updatedList)
+    private fun replaceChatInState(
+        chat: Chat,
+        persist: Boolean,
+        updateSummary: Boolean = true,
+        resort: Boolean = false,
+    ) {
+        if (chat.incognito) {
+            _incognitoChat.value = chat
+            if (updateSummary) refreshSidebarState()
+            refreshActiveChatState()
+        } else {
+            putLoadedChat(chat)
+            if (updateSummary) {
+                upsertSummary(chat.toSummary(), resort = resort)
+            }
+            if (!_incognito.value && _activeChatId.value == chat.id) {
+                refreshActiveChatState()
+            }
+            if (persist) {
+                viewModelScope.launch { chatRepo.saveChat(chat) }
             }
         }
-        if (persist && !chat.incognito) {
-            viewModelScope.launch { chatRepo.saveChat(chat) }
-        }
     }
 
-    private fun updateAssistantMessage(
+    private fun commitAssistantToChat(
         chatId: String,
         isIncognitoChat: Boolean,
         msgIdx: Int,
         msg: ChatMessage,
         persist: Boolean,
     ) {
-        var latestChat: Chat? = null
-        _uiState.update { s ->
-            if (isIncognitoChat) {
-                val c = s.incognitoChat
-                if (c == null || c.id != chatId || msgIdx !in c.messages.indices) return@update s
-                val nextMsgs = c.messages.toMutableList()
-                nextMsgs[msgIdx] = msg
-                val updated = c.copy(messages = nextMsgs)
-                latestChat = updated
-                s.copy(incognitoChat = updated)
-            } else {
-                val c = s.chats.firstOrNull { it.id == chatId }
-                if (c == null || msgIdx !in c.messages.indices) return@update s
-                val nextMsgs = c.messages.toMutableList()
-                nextMsgs[msgIdx] = msg
-                val updated = c.copy(messages = nextMsgs)
-                latestChat = updated
-                s.copy(chats = s.chats.map { if (it.id == chatId) updated else it })
+        if (isIncognitoChat) {
+            val c = _incognitoChat.value
+            if (c == null || c.id != chatId || msgIdx !in c.messages.indices) return
+            val nextMsgs = c.messages.toMutableList()
+            nextMsgs[msgIdx] = msg
+            _incognitoChat.value = c.copy(messages = nextMsgs)
+            refreshActiveChatState()
+        } else {
+            val c = getLoadedChat(chatId)
+            if (c == null || msgIdx !in c.messages.indices) return
+            val nextMsgs = c.messages.toMutableList()
+            nextMsgs[msgIdx] = msg
+            val updated = c.copy(messages = nextMsgs)
+            putLoadedChat(updated)
+            if (!_incognito.value && _activeChatId.value == chatId) {
+                refreshActiveChatState()
             }
-        }
-        if (persist && !isIncognitoChat) {
-            latestChat?.let { c -> viewModelScope.launch { chatRepo.saveChat(c) } }
+            if (persist) {
+                viewModelScope.launch { chatRepo.saveChat(updated) }
+            }
         }
     }
 
@@ -1531,29 +1970,38 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         msg: ChatMessage,
         metrics: MessageMetrics,
     ) {
-        var latestChat: Chat? = null
-        _uiState.update { s ->
-            if (isIncognitoChat) {
-                val c = s.incognitoChat
-                if (c == null || c.id != chatId || msgIdx !in c.messages.indices) return@update s
-                val nextMsgs = c.messages.toMutableList()
-                nextMsgs[msgIdx] = msg
-                val updated = c.copy(messages = nextMsgs, metrics = metrics)
-                latestChat = updated
-                s.copy(incognitoChat = updated)
-            } else {
-                val c = s.chats.firstOrNull { it.id == chatId }
-                if (c == null || msgIdx !in c.messages.indices) return@update s
-                val nextMsgs = c.messages.toMutableList()
-                nextMsgs[msgIdx] = msg
-                val updated = c.copy(messages = nextMsgs, metrics = metrics)
-                latestChat = updated
-                s.copy(chats = s.chats.map { if (it.id == chatId) updated else it })
+        if (isIncognitoChat) {
+            val c = _incognitoChat.value
+            if (c == null || c.id != chatId || msgIdx !in c.messages.indices) return
+            val nextMsgs = c.messages.toMutableList()
+            nextMsgs[msgIdx] = msg
+            _incognitoChat.value = c.copy(messages = nextMsgs, metrics = metrics)
+            refreshActiveChatState()
+        } else {
+            val c = getLoadedChat(chatId)
+            if (c == null || msgIdx !in c.messages.indices) return
+            val nextMsgs = c.messages.toMutableList()
+            nextMsgs[msgIdx] = msg
+            val updated = c.copy(messages = nextMsgs, metrics = metrics)
+            putLoadedChat(updated)
+            if (!_incognito.value && _activeChatId.value == chatId) {
+                refreshActiveChatState()
+            }
+            viewModelScope.launch { chatRepo.saveChat(updated) }
+        }
+    }
+
+    private fun findSearchSnippet(chat: Chat, q: String): String? {
+        for (m in chat.messages) {
+            val idx = m.content.indexOf(q, ignoreCase = true)
+            if (idx != -1) {
+                val start = (idx - 20).coerceAtLeast(0)
+                val end = (idx + q.length + 30).coerceAtMost(m.content.length)
+                val body = m.content.substring(start, end).replace(WHITESPACE_RE, " ")
+                return (if (start > 0) "..." else "") + body + (if (end < m.content.length) "..." else "")
             }
         }
-        if (!isIncognitoChat) {
-            latestChat?.let { c -> viewModelScope.launch { chatRepo.saveChat(c) } }
-        }
+        return null
     }
 
     private fun nowMonoMs(): Double = System.nanoTime() / 1_000_000.0
@@ -1562,9 +2010,12 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         streamJobs.values.forEach { it.cancel() }
         streamJobs.clear()
+        activeStreamCheckpoints.clear()
         keepaliveJobs.values.forEach { it.cancel() }
         keepaliveJobs.clear()
         sandboxes.clear()
-        workerClient.close()
+        if (workerClientLazy.isInitialized()) {
+            workerClientLazy.value.close()
+        }
     }
 }

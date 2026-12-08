@@ -6,15 +6,20 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.wimmboo.omni.data.model.OmniJson
 import dev.wimmboo.omni.data.model.OmniSettings
 import dev.wimmboo.omni.data.model.SecretsBundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 private val Context.omniSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "omni_settings_store",
+)
+
+data class InitialSettingsSnapshot(
+    val settings: OmniSettings,
+    val activeChatId: String?,
 )
 
 /**
@@ -28,11 +33,7 @@ class SettingsStore(
     private val context: Context,
     private val crypto: OmniKeystoreCrypto = OmniKeystoreCrypto(),
 ) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        isLenient = true
-    }
+    private val json = OmniJson.SettingsStorage
 
     @Volatile
     private var cachedCiphertext: String? = null
@@ -40,8 +41,22 @@ class SettingsStore(
     @Volatile
     private var cachedSecrets: SecretsBundle? = null
 
-    suspend fun loadSettings(): OmniSettings = withContext(Dispatchers.IO) {
+    /**
+     * Loads both settings and activeChatId from a single DataStore read on cold start.
+     */
+    suspend fun loadInitialSnapshot(): InitialSettingsSnapshot = withContext(Dispatchers.IO) {
         val prefs = context.omniSettingsDataStore.data.first()
+        InitialSettingsSnapshot(
+            settings = decodeSettings(prefs),
+            activeChatId = prefs[KEY_ACTIVE_CHAT_ID]?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    suspend fun loadSettings(): OmniSettings = withContext(Dispatchers.IO) {
+        decodeSettings(context.omniSettingsDataStore.data.first())
+    }
+
+    private fun decodeSettings(prefs: Preferences): OmniSettings {
         val publicRaw = prefs[KEY_PUBLIC_SETTINGS]
         val publicSettings = if (publicRaw != null) {
             try {
@@ -76,7 +91,7 @@ class SettingsStore(
             SecretsBundle()
         }
 
-        publicSettings.copy(
+        return publicSettings.copy(
             apiKey = secrets.apiKey,
             apiKeys = secrets.apiKeys,
             tavilyKey = secrets.tavilyKey,

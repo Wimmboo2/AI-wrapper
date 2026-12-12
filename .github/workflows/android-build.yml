@@ -58,8 +58,8 @@ jobs:
         run: |
           VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
-          echo "name=${VERSION_NAME:-1.1}" >> "$GITHUB_OUTPUT"
-          echo "code=${VERSION_CODE:-3}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME:-1.2}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE:-4}" >> "$GITHUB_OUTPUT"
 
       - name: Stage and verify debug APK
         env:
@@ -145,13 +145,12 @@ jobs:
 
           ## What's new in ${VERSION}
 
-          Major runtime, rendering, memory, and startup performance release — keeping pixel-identical UI, UX, Room schema, DataStore keys, backup format, and Cloudflare Worker compatibility:
+          Visual refresh bringing the deeper near-black (OLED-inspired) theme from the Omni web app to Android 1:1 — no changes to Room schema, DataStore keys, backup format, or Cloudflare Worker compatibility:
 
-          - **Compose State Isolation & Smooth Streaming:** Split coarse ViewModel UI state into fine-grained \`StateFlow\` slices so token streaming and composer typing no longer recompose unrelated screens, toolbars, or historical bubbles; buffered streaming tokens with \`StringBuilder\` at a 32ms UI flush cadence and deferred animated alpha/rotation reads to the draw phase (\`graphicsLayer\`).
-          - **Markdown & Syntax Highlighting Caching:** Added bounded LRU caches for parsed Markdown blocks, inline rich text, and Prism-highlighted code blocks; fixed O(N²) JSON lookahead; kept short/historical blocks synchronous to prevent scroll height jumps while offloading large streaming parses and long code blocks to \`Dispatchers.Default\`.
-          - **Faster Cold Start & Lower Memory:** Lazily initialized Room and the shared OkHttp Ktor \`HttpClient\`; parallelized startup I/O with a single-read DataStore snapshot and lightweight Room \`ChatSummary\` projections (hydrating only the active chat + a 16-chat LRU cache); offloaded sidebar search & snippet extraction off the main thread.
-          - **Safer Attachments & Faster Stream Parsing:** Bounded text attachment reads, automatically downsampled oversized static raster images on attach (max 2048px, safely under SQLite's 2 MB row limit) and on display (\`inSampleSize\` + 16 MB bitmap LRU cache), added zero-allocation \`ThinkSplitter\` / SSE delta fast paths, and shared \`Json\` instances across layers.
-          - **Leaner Builds:** Removed unused Ktor serialization/content-negotiation dependencies and \`BuildConfig\`, tightened Room/Log R8 ProGuard rules, and added lifecycle checkpoint persistence on \`onStop()\`.
+          - **Deeper Dark Theme:** Replaced the old charcoal palette with a layered near-black system (canvas \`#0C0C0E\` → sidebar → surfaces → elevated controls) across chat, sidebar, composer, bottom sheets, Settings, code preview, code blocks, and toasts. Incognito gets a matching deep indigo-black palette.
+          - **Readable Buttons & Pills:** Suggestion pills, composer \`+\` / \`>_\` / mic buttons, model and effort pills, and the send/stop button now have their own raised fill and hairline border, so they stand out on the darker background in every state (idle, active, recording, streaming, disabled).
+          - **Clearer Settings:** The Settings modal has a darker backdrop and a bordered panel, plus clearer provider/effort triggers, recessed segmented controls with a bordered active option, bordered toggles, brighter descriptions, and a red-tinted **Reset** button that matches the web app.
+          - **Sidebar & Messages:** Search field and active chat row are now bordered, and the drawer scrim is darker. User bubbles, avatars, tool-call cards, source badges, the regenerate menu, and code-block headers all get hairline separation.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber

@@ -94,7 +94,7 @@ fun OmniApp(
 
         ModalNavigationDrawer(
             drawerState = drawerState,
-            scrimColor = Color(0x73000000),
+            scrimColor = Color(0xA6000000),
             drawerContent = {
                 ModalDrawerSheet(
                     drawerContainerColor = colors.bgSidebar,

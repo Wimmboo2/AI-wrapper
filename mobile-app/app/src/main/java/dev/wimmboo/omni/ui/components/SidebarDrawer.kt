@@ -141,7 +141,9 @@ fun SidebarDrawerContent(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(colors.bgHover)
+                // Recessed field with hairline border (web .sidebar-search-input).
+                .background(if (incognito) Color(0xFF101018) else Color(0xFF121216))
+                .border(1.dp, colors.borderSoft, RoundedCornerShape(8.dp))
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             Row(
@@ -199,7 +201,7 @@ fun SidebarDrawerContent(
         ) {
             Text(
                 text = if (incognito) "This session" else "Recents",
-                color = colors.textFaint,
+                color = colors.textMuted,
                 fontFamily = InterFontFamily,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -441,6 +443,7 @@ private fun SidebarChatRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(if (isActive) colors.bgActive else Color.Transparent)
+            .border(1.dp, if (isActive) colors.border else Color.Transparent, RoundedCornerShape(10.dp))
             .clickable(onClick = onSelect)
             .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

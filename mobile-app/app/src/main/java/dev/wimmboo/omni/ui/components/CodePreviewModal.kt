@@ -76,7 +76,7 @@ fun CodePreviewModal(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0x8C000000))
+                .background(Color(0xB8000000))
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 14.dp),
@@ -88,7 +88,7 @@ fun CodePreviewModal(
                     .fillMaxHeight(0.92f)
                     .clip(RoundedCornerShape(20.dp))
                     .background(colors.bgModal)
-                    .border(1.dp, colors.border, RoundedCornerShape(20.dp)),
+                    .border(1.dp, colors.borderSoft, RoundedCornerShape(20.dp)),
             ) {
                 Row(
                     modifier = Modifier

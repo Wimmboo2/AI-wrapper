@@ -1,6 +1,7 @@
 package dev.wimmboo.omni.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -186,10 +187,12 @@ private fun PromptChip(
     onClick: () -> Unit,
 ) {
     val colors = OmniTheme.colors
+    val shape = RoundedCornerShape(999.dp)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(shape)
             .background(colors.bgSuggestionChip)
+            .border(1.dp, colors.borderSoft, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +201,7 @@ private fun PromptChip(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = colors.textSecondary.copy(alpha = 0.75f),
+            tint = colors.textMuted,
             modifier = Modifier.size(14.dp),
         )
         Text(

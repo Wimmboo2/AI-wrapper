@@ -148,7 +148,8 @@ jobs:
           Visual refresh bringing the deeper near-black (OLED-inspired) theme from the Omni web app to Android 1:1 — no changes to Room schema, DataStore keys, backup format, or Cloudflare Worker compatibility:
 
           - **Deeper Dark Theme:** Replaced the old charcoal palette with a layered near-black system (canvas \`#0C0C0E\` → sidebar → surfaces → elevated controls) across chat, sidebar, composer, bottom sheets, Settings, code preview, code blocks, and toasts. Incognito gets a matching deep indigo-black palette.
-          - **Readable Buttons & Pills:** Suggestion pills, composer \`+\` / \`>_\` / mic buttons, model and effort pills, and the send/stop button now have their own raised fill and hairline border, so they stand out on the darker background in every state (idle, active, recording, streaming, disabled).
+          - **Readable Buttons & Pills:** Suggestion pills, composer \`+\` / mic buttons, model and effort pills, and the send/stop button now have their own raised fill and hairline border, so they stand out on the darker background in every state (idle, active, recording, streaming, disabled).
+          - **Roomier Mobile Composer (/agent Mode):** Moved Agent mode from a standalone composer icon into \`/agent\` slash command mode (with a dismissible active badge) so the reasoning effort selector keeps full room and never gets cut off on narrow phones.
           - **Clearer Settings:** The Settings modal has a darker backdrop and a bordered panel, plus clearer provider/effort triggers, recessed segmented controls with a bordered active option, bordered toggles, brighter descriptions, and a red-tinted **Reset** button that matches the web app.
           - **Sidebar & Messages:** Search field and active chat row are now bordered, and the drawer scrim is darker. User bubbles, avatars, tool-call cards, source badges, the regenerate menu, and code-block headers all get hairline separation.
           EOF

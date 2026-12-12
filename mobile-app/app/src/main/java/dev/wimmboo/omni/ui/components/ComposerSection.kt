@@ -113,16 +113,6 @@ fun ComposerCard(
     var addModelName by remember { mutableStateOf("") }
     var addModelCtx by remember { mutableStateOf("131072") }
 
-    val templates = settings.promptTemplates.ifEmpty { OmniCatalog.DEFAULT_TEMPLATES }
-    val slashMatches = remember(text, templates) {
-        if (text.startsWith("/")) {
-            val q = text.drop(1).lowercase()
-            templates.filter { it.key.lowercase().contains(q) || it.label.lowercase().contains(q) }
-        } else {
-            emptyList()
-        }
-    }
-
     val hasPayload = text.trim().isNotEmpty() || pendingFiles.isNotEmpty()
     val effortTiers = remember(
         settings.provider,
@@ -152,6 +142,54 @@ fun ComposerCard(
         settings.customModels,
         settings.quickCustomModels,
     ) { settings.agentAvailable() }
+
+    // Inject /agent dynamically into the slash menu without mutating persisted templates.
+    val templates = settings.promptTemplates.ifEmpty { OmniCatalog.DEFAULT_TEMPLATES }
+    val templatesWithAgent = remember(
+        templates,
+        agentModeOn,
+        agentAvailable,
+        settings.sandboxProvider,
+        settings.sandboxKeys,
+        settings.e2bKey,
+        settings.apiEndpoint,
+    ) {
+        if (templates.any { it.key.equals("agent", ignoreCase = true) }) {
+            templates
+        } else {
+            val provId = settings.activeSandboxProviderId()
+            val provLabel = OmniCatalog.SANDBOX_PROVIDERS[provId]?.label ?: "E2B"
+            val hasKey = settings.activeSandboxKey(provId).isNotBlank()
+            val agentHint = when {
+                agentModeOn && agentAvailable -> "Turn off sandbox agent"
+                agentAvailable -> "Run code in a sandbox"
+                !hasKey -> "Add $provLabel key in Settings"
+                !settings.hasValidEndpoint() -> "Set API endpoint in Settings"
+                else -> "Model lacks tool calling"
+            }
+            val codeIdx = templates.indexOfFirst { it.key.equals("code", ignoreCase = true) }
+            val insertAt = if (codeIdx >= 0) codeIdx + 1 else 0
+            templates.toMutableList().apply {
+                add(
+                    insertAt,
+                    PromptTemplate(
+                        key = "agent",
+                        label = "Agent mode",
+                        color = "emerald",
+                        hint = agentHint,
+                    ),
+                )
+            }
+        }
+    }
+    val slashMatches = remember(text, templatesWithAgent) {
+        if (text.startsWith("/")) {
+            val q = text.drop(1).lowercase()
+            templatesWithAgent.filter { it.key.lowercase().contains(q) || it.label.lowercase().contains(q) }
+        } else {
+            emptyList()
+        }
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Slash command popup above composer
@@ -312,13 +350,22 @@ fun ComposerCard(
             }
 
             // Active mode badges
+            val showAgentBadge = agentModeOn && agentAvailable
             val showTemplateBadge = activeTemplate != null && !activeTemplate.enableCodeMode && !activeTemplate.enableWebSearch
-            if (codeMode || webSearch || showTemplateBadge) {
+            if (codeMode || webSearch || showAgentBadge || showTemplateBadge) {
                 Spacer(Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (showAgentBadge) {
+                        ActiveModeBadge(
+                            icon = OmniIcons.Terminal,
+                            label = "Agent mode",
+                            style = ModeBadgeColors.emerald,
+                            onDismiss = onToggleAgent,
+                        )
+                    }
                     if (codeMode) {
                         ActiveModeBadge(
                             icon = OmniIcons.Code,
@@ -368,22 +415,12 @@ fun ComposerCard(
                         onClick = onAttachClick,
                     )
 
-                    // Agent mode (>_)
-                    ComposerSmallIconBtn(
-                        icon = OmniIcons.Terminal,
-                        contentDescription = "Toggle agent mode",
-                        tint = if (agentModeOn && agentAvailable) colors.agentActive else colors.textSecondary,
-                        background = if (agentModeOn && agentAvailable) colors.agentActiveSoft else COMPOSER_ICON_BTN_BG,
-                        borderColor = if (agentModeOn && agentAvailable) AGENT_ACTIVE_BORDER else colors.border,
-                        alpha = if (agentAvailable) 1f else 0.4f,
-                        onClick = onToggleAgent,
-                    )
-
-                    // Model picker trigger pill
+                    // Model picker trigger pill (shrinks first so Effort stays unclipped)
                     Row(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .height(28.dp)
-                            .widthIn(max = 148.dp)
+                            .widthIn(max = 172.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(colors.bgControl)
                             .border(1.dp, colors.borderSoft, RoundedCornerShape(16.dp))
@@ -430,6 +467,7 @@ fun ComposerCard(
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
+                                softWrap = false,
                             )
                             Icon(
                                 imageVector = OmniIcons.ChevronDown,
@@ -1247,8 +1285,7 @@ fun OmniToggleSwitch(
 }
 
 // Shared surfaces for the layered near-black theme (web parity: .composer-icon-btn,
-// agent-active border, bottom-sheet backdrop, off-state toggle thumb).
+// bottom-sheet backdrop, off-state toggle thumb).
 private val COMPOSER_ICON_BTN_BG = Color(0x0BFFFFFF)
-private val AGENT_ACTIVE_BORDER = Color(0x5734D399)
 internal val SHEET_SCRIM = Color(0xA6000000)
 private val TOGGLE_THUMB_OFF = Color(0xFFD6D3CE)

@@ -17,7 +17,9 @@
 }
 
 # Room entities and DAOs
--keep class * extends androidx.room.RoomDatabase
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
 -keep @androidx.room.Entity class *
 -keep @androidx.room.Dao class *
 -dontwarn androidx.room.paging.**
@@ -35,3 +37,10 @@
 -dontwarn io.ktor.**
 -dontwarn org.slf4j.**
 -dontwarn kotlinx.coroutines.**
+
+# Strip verbose/debug logging in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}

@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalDrawerSheet
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.wimmboo.omni.data.model.ChatMessage
 import dev.wimmboo.omni.data.model.OmniSettings
 import dev.wimmboo.omni.ui.components.CodePreviewModal
 import dev.wimmboo.omni.ui.components.ComposerCard
@@ -65,7 +69,6 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun OmniApp(
-    state: OmniUiState,
     viewModel: OmniViewModel,
     isRecordingVoice: Boolean,
     onRequestAttachFiles: () -> Unit,
@@ -76,30 +79,18 @@ fun OmniApp(
     onRequestDownloadCode: (code: String, language: String) -> Unit,
     onRequestVoiceDictation: () -> Unit,
 ) {
-    OmniTheme(incognito = state.incognito) {
+    val incognito by viewModel.incognitoState.collectAsStateWithLifecycle()
+
+    OmniTheme(incognito = incognito) {
         val colors = OmniTheme.colors
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
 
-        val activeChat = state.activeChat
-        val hasMessages = activeChat != null && activeChat.messages.isNotEmpty()
-        val isStreaming = state.isActiveChatStreaming
-
-        BackHandler(
-            enabled = state.codePreview != null ||
-                state.settingsOpen ||
-                state.metricsSheetOpen ||
-                drawerState.isOpen ||
-                state.editingState != null,
-        ) {
-            when {
-                state.codePreview != null -> viewModel.closeCodePreview()
-                state.settingsOpen -> viewModel.dismissSettingsWithoutSaving()
-                state.metricsSheetOpen -> viewModel.setMetricsSheetOpen(false)
-                drawerState.isOpen -> scope.launch { drawerState.close() }
-                state.editingState != null -> viewModel.cancelMessageEdit()
-            }
-        }
+        OmniBackHandlerSlot(
+            viewModel = viewModel,
+            drawerState = drawerState,
+            onCloseDrawer = { scope.launch { drawerState.close() } },
+        )
 
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -110,23 +101,11 @@ fun OmniApp(
                     drawerShape = RoundedCornerShape(0.dp),
                     modifier = Modifier.width(284.dp),
                 ) {
-                    SidebarDrawerContent(
-                        chats = state.chats,
-                        activeChatId = state.activeChatId,
-                        incognito = state.incognito,
-                        incognitoChat = state.incognitoChat,
-                        streamingChatIds = state.streamingChatIds,
-                        searchQuery = state.sidebarSearchQuery,
-                        onSearchQueryChange = viewModel::setSidebarSearchQuery,
+                    SidebarDrawerSlot(
+                        viewModel = viewModel,
                         onCollapse = { scope.launch { drawerState.close() } },
-                        onNewChat = viewModel::startNewChat,
-                        onOpenSettings = viewModel::openSettings,
                         onExportChats = onRequestExportChats,
                         onImportChats = onRequestImportChats,
-                        onSelectChat = viewModel::selectChat,
-                        onPinChat = viewModel::togglePinChat,
-                        onRenameChat = viewModel::renameChat,
-                        onDeleteChat = viewModel::deleteChat,
                     )
                 }
             },
@@ -141,243 +120,490 @@ fun OmniApp(
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     OmniTopBar(
-                        incognito = state.incognito,
+                        incognito = incognito,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onToggleIncognito = viewModel::toggleIncognito,
                     )
 
-                    if (!hasMessages) {
-                        EmptyChatView(
-                            state = state,
-                            isRecordingVoice = isRecordingVoice,
-                            viewModel = viewModel,
-                            onAttachClick = onRequestAttachFiles,
-                            onMicClick = onRequestVoiceDictation,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        )
-                    } else {
-                        val currentChat = activeChat!!
-                        val listState = rememberLazyListState()
-                        var userScrolledUp by remember(currentChat.id) { mutableStateOf(false) }
-
-                        val isNearBottom by remember {
-                            derivedStateOf {
-                                val layout = listState.layoutInfo
-                                val total = layout.totalItemsCount
-                                if (total == 0) true
-                                else {
-                                    val lastVis = layout.visibleItemsInfo.lastOrNull()
-                                    lastVis != null &&
-                                        lastVis.index >= total - 1 &&
-                                        (lastVis.offset + lastVis.size) <= (layout.viewportEndOffset + 48)
-                                }
-                            }
-                        }
-
-                        LaunchedEffect(listState.isScrollInProgress, isNearBottom) {
-                            if (listState.isScrollInProgress && !isNearBottom) {
-                                userScrolledUp = true
-                            } else if (isNearBottom) {
-                                userScrolledUp = false
-                            }
-                        }
-
-                        val msgs = currentChat.messages
-                        val lastMsg = msgs.lastOrNull()
-                        val scrollTick = Triple(
-                            msgs.size,
-                            (lastMsg?.content?.length ?: 0) / 16,
-                            ((lastMsg?.thinking?.length ?: 0) / 16) + (lastMsg?.steps?.size ?: 0),
-                        )
-
-                        LaunchedEffect(scrollTick, currentChat.id, isStreaming) {
-                            if (!userScrolledUp && !listState.isScrollInProgress && msgs.isNotEmpty()) {
-                                listState.scrollToItem(msgs.lastIndex, scrollOffset = 100_000)
-                            }
-                        }
-
-                        val effortTiers = remember(state.settings) { state.settings.effortTiers() }
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        ) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 14.dp,
-                                    end = 14.dp,
-                                    top = 10.dp,
-                                    bottom = 20.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(20.dp),
-                            ) {
-                                itemsIndexed(
-                                    items = msgs,
-                                    key = { index, m -> "${currentChat.id}_${index}_${m.role}" },
-                                    contentType = { _, m -> m.role },
-                                ) { idx, msg ->
-                                    val streamingThis = isStreaming && idx == msgs.lastIndex && msg.role == "assistant"
-                                    MessageRow(
-                                        msg = msg,
-                                        msgIndex = idx,
-                                        chat = currentChat,
-                                        isStreaming = streamingThis,
-                                        liveStatusLabel = state.liveStatusLabels[currentChat.id],
-                                        effortTiers = effortTiers,
-                                        onEditUserMessage = { viewModel.beginComposerEdit(idx) },
-                                        onRegenerate = { opts -> viewModel.regenerateMessage(idx, opts) },
-                                        onCycleBranch = { dir -> viewModel.cycleBranch(idx - 1, dir) },
-                                        onToggleSources = { viewModel.toggleSourcesOpen(idx) },
-                                        onExpandSources = { viewModel.expandSources(idx) },
-                                        onOpenSettings = viewModel::openSettings,
-                                        onPreviewCode = viewModel::openCodePreview,
-                                        onDownloadCode = onRequestDownloadCode,
-                                        onShowToast = { t -> viewModel.showToast(t, isInfo = true) },
-                                    )
-                                }
-                            }
-
-                            JumpLatestPill(
-                                visible = userScrolledUp && isStreaming,
-                                onClick = {
-                                    userScrolledUp = false
-                                    scope.launch {
-                                        if (msgs.isNotEmpty()) {
-                                            listState.animateScrollToItem(msgs.lastIndex)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 12.dp),
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                        ) {
-                            MetricsSummaryBar(
-                                metrics = state.displayMetrics,
-                                isOpen = state.metricsSheetOpen,
-                                onToggle = { viewModel.setMetricsSheetOpen(!state.metricsSheetOpen) },
-                                modifier = Modifier.padding(bottom = 4.dp),
-                            )
-
-                            ComposerCard(
-                                text = state.composerText,
-                                settings = state.settings,
-                                incognito = state.incognito,
-                                isStreaming = isStreaming,
-                                isEditing = state.editingState != null,
-                                agentModeOn = currentChat.agentMode,
-                                codeMode = state.codeMode,
-                                webSearch = state.webSearch,
-                                activeTemplate = state.activeTemplate,
-                                pendingFiles = state.pendingFiles,
-                                isRecordingVoice = isRecordingVoice,
-                                showFooterNote = true,
-                                onTextChange = viewModel::onComposerTextChange,
-                                onSend = { viewModel.sendMessage() },
-                                onStop = viewModel::stopGeneration,
-                                onCancelEdit = viewModel::cancelMessageEdit,
-                                onApplyEdit = viewModel::applyMessageEdit,
-                                onAttachClick = onRequestAttachFiles,
-                                onRemoveFile = viewModel::removePendingFile,
-                                onToggleAgent = viewModel::toggleAgentMode,
-                                onApplySlashTemplate = viewModel::applySlashTemplate,
-                                onDismissCodeMode = viewModel::dismissCodeMode,
-                                onDismissWebSearch = viewModel::dismissWebSearch,
-                                onDismissTemplate = viewModel::dismissActiveTemplate,
-                                onSelectModel = viewModel::selectModel,
-                                onSaveCustomModel = viewModel::saveQuickCustomModel,
-                                onDeleteCustomModel = viewModel::deleteCustomModel,
-                                onSelectEffort = viewModel::selectEffort,
-                                onToggleThinking = viewModel::toggleThinking,
-                                onMicClick = onRequestVoiceDictation,
-                                onOpenSettings = viewModel::openSettings,
-                            )
-                        }
-                    }
+                    MainChatAreaSlot(
+                        incognito = incognito,
+                        viewModel = viewModel,
+                        isRecordingVoice = isRecordingVoice,
+                        onRequestAttachFiles = onRequestAttachFiles,
+                        onRequestDownloadCode = onRequestDownloadCode,
+                        onRequestVoiceDictation = onRequestVoiceDictation,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
                 }
 
-                AnimatedVisibility(
-                    visible = state.toast != null,
-                    enter = fadeIn() + slideInVertically { it / 2 },
-                    exit = fadeOut() + slideOutVertically { it / 2 },
+                ToastOverlaySlot(
+                    viewModel = viewModel,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 16.dp, vertical = 22.dp),
-                ) {
-                    state.toast?.let { toast ->
-                        val bg = if (toast.isInfo) colors.toastInfoBg else colors.toastErrorBg
-                        val border = if (toast.isInfo) colors.toastInfoBorder else colors.toastErrorBorder
-                        val fg = if (toast.isInfo) colors.toastInfoText else colors.toastErrorText
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(bg)
-                                .border(1.dp, border, RoundedCornerShape(12.dp))
-                                .clickable { viewModel.dismissToast() }
-                                .padding(start = 16.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = toast.text,
-                                color = fg,
-                                fontFamily = InterFontFamily,
-                                fontSize = 13.sp,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(
-                                imageVector = OmniIcons.Close,
-                                contentDescription = "Dismiss",
-                                tint = fg.copy(alpha = 0.7f),
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { viewModel.dismissToast() },
-                            )
-                        }
-                    }
+                )
+            }
+        }
+
+        OverlaysSlot(
+            viewModel = viewModel,
+            onRequestExportSettings = onRequestExportSettings,
+            onRequestImportSettings = onRequestImportSettings,
+        )
+    }
+}
+
+@Composable
+private fun OmniBackHandlerSlot(
+    viewModel: OmniViewModel,
+    drawerState: DrawerState,
+    onCloseDrawer: () -> Unit,
+) {
+    val overlays by viewModel.overlayState.collectAsStateWithLifecycle()
+    val composer by viewModel.composerState.collectAsStateWithLifecycle()
+
+    BackHandler(
+        enabled = overlays.codePreview != null ||
+            overlays.settingsOpen ||
+            overlays.metricsSheetOpen ||
+            drawerState.isOpen ||
+            composer.editingState != null,
+    ) {
+        when {
+            overlays.codePreview != null -> viewModel.closeCodePreview()
+            overlays.settingsOpen -> viewModel.dismissSettingsWithoutSaving()
+            overlays.metricsSheetOpen -> viewModel.setMetricsSheetOpen(false)
+            drawerState.isOpen -> onCloseDrawer()
+            composer.editingState != null -> viewModel.cancelMessageEdit()
+        }
+    }
+}
+
+@Composable
+private fun SidebarDrawerSlot(
+    viewModel: OmniViewModel,
+    onCollapse: () -> Unit,
+    onExportChats: () -> Unit,
+    onImportChats: () -> Unit,
+) {
+    val sidebar by viewModel.sidebarState.collectAsStateWithLifecycle()
+    SidebarDrawerContent(
+        items = sidebar.items,
+        activeChatId = sidebar.activeChatId,
+        incognito = sidebar.incognito,
+        incognitoTitle = sidebar.incognitoTitle,
+        streamingChatIds = sidebar.streamingChatIds,
+        searchQuery = sidebar.searchQuery,
+        onSearchQueryChange = viewModel::setSidebarSearchQuery,
+        onCollapse = onCollapse,
+        onNewChat = viewModel::startNewChat,
+        onOpenSettings = viewModel::openSettings,
+        onExportChats = onExportChats,
+        onImportChats = onImportChats,
+        onSelectChat = viewModel::selectChat,
+        onPinChat = viewModel::togglePinChat,
+        onRenameChat = viewModel::renameChat,
+        onDeleteChat = viewModel::deleteChat,
+    )
+}
+
+@Composable
+private fun MainChatAreaSlot(
+    incognito: Boolean,
+    viewModel: OmniViewModel,
+    isRecordingVoice: Boolean,
+    onRequestAttachFiles: () -> Unit,
+    onRequestDownloadCode: (code: String, language: String) -> Unit,
+    onRequestVoiceDictation: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeChat by viewModel.activeChatState.collectAsStateWithLifecycle()
+
+    if (!activeChat.hasMessages) {
+        EmptyChatView(
+            incognito = incognito,
+            agentModeOn = activeChat.agentMode,
+            isRecordingVoice = isRecordingVoice,
+            viewModel = viewModel,
+            onAttachClick = onRequestAttachFiles,
+            onMicClick = onRequestVoiceDictation,
+            modifier = modifier,
+        )
+    } else {
+        Column(modifier = modifier) {
+            ActiveMessagesPane(
+                activeChat = activeChat,
+                viewModel = viewModel,
+                onRequestDownloadCode = onRequestDownloadCode,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+            ) {
+                MetricsBarSlot(
+                    activeChat = activeChat,
+                    viewModel = viewModel,
+                )
+
+                ActiveComposerSlot(
+                    incognito = incognito,
+                    isStreaming = activeChat.isStreaming,
+                    agentModeOn = activeChat.agentMode,
+                    isRecordingVoice = isRecordingVoice,
+                    viewModel = viewModel,
+                    onRequestAttachFiles = onRequestAttachFiles,
+                    onRequestVoiceDictation = onRequestVoiceDictation,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveMessagesPane(
+    activeChat: ActiveChatUiState,
+    viewModel: OmniViewModel,
+    onRequestDownloadCode: (code: String, language: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val chatId = activeChat.chatId ?: return
+    val msgs = activeChat.messages
+    val isStreaming = activeChat.isStreaming
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val effortTiers = remember(
+        settings.provider,
+        settings.model,
+        settings.customModelId,
+        settings.customModels,
+        settings.quickCustomModels,
+    ) { settings.effortTiers() }
+
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var userScrolledUp by remember(chatId) { mutableStateOf(false) }
+
+    val isNearBottomState = remember(listState) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val total = layout.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVis = layout.visibleItemsInfo.lastOrNull()
+                lastVis != null &&
+                    lastVis.index >= total - 1 &&
+                    (lastVis.offset + lastVis.size) <= (layout.viewportEndOffset + 48)
+            }
+        }
+    }
+
+    // Observe scroll state via snapshotFlow so scroll start/stop never recomposes the list
+    LaunchedEffect(listState, chatId) {
+        snapshotFlow { listState.isScrollInProgress to isNearBottomState.value }
+            .collect { (inProgress, nearBottom) ->
+                if (inProgress && !nearBottom) {
+                    userScrolledUp = true
+                } else if (nearBottom) {
+                    userScrolledUp = false
+                }
+            }
+    }
+
+    // Scroll when new messages are appended or chat switches
+    LaunchedEffect(chatId, msgs.size) {
+        if (!userScrolledUp && !listState.isScrollInProgress && msgs.isNotEmpty()) {
+            listState.scrollToItem(msgs.lastIndex, scrollOffset = 100_000)
+        }
+    }
+
+    // Follow live streamed content off composition by collecting streamingMessages directly
+    LaunchedEffect(chatId, isStreaming) {
+        if (!isStreaming) return@LaunchedEffect
+        var lastBucket = -1
+        viewModel.streamingMessages.collect { map ->
+            val m = map[chatId] ?: return@collect
+            val bucket = (m.content.length / 16) + (m.thinking.length / 16) + (m.steps?.size ?: 0)
+            if (bucket != lastBucket) {
+                lastBucket = bucket
+                val lastIdx = listState.layoutInfo.totalItemsCount - 1
+                if (!userScrolledUp && !listState.isScrollInProgress && lastIdx >= 0) {
+                    listState.scrollToItem(lastIdx, scrollOffset = 100_000)
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 10.dp,
+                bottom = 20.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            itemsIndexed(
+                items = msgs,
+                key = { index, m -> "${chatId}_${index}_${m.role}" },
+                contentType = { _, m -> m.role },
+            ) { idx, msg ->
+                val streamingThis = isStreaming && idx == msgs.lastIndex && msg.role == "assistant"
+                val parentKey = if (idx > 0 && msg.role == "assistant") (idx - 1).toString() else null
+                val branchCount = if (parentKey != null) activeChat.branches[parentKey]?.size ?: 0 else 0
+                val activeBranchIdx = if (parentKey != null && branchCount > 0) {
+                    (activeChat.branchActive[parentKey] ?: branchCount).coerceIn(0, branchCount)
+                } else 0
+
+                if (streamingThis) {
+                    StreamingMessageRowSlot(
+                        chatId = chatId,
+                        fallbackMsg = msg,
+                        idx = idx,
+                        branchCount = branchCount,
+                        activeBranchIdx = activeBranchIdx,
+                        effortTiers = effortTiers,
+                        viewModel = viewModel,
+                        onDownloadCode = onRequestDownloadCode,
+                    )
+                } else {
+                    MessageRow(
+                        msg = msg,
+                        branchCount = branchCount,
+                        activeBranchIdx = activeBranchIdx,
+                        isStreaming = false,
+                        liveStatusLabel = null,
+                        effortTiers = effortTiers,
+                        onEditUserMessage = { viewModel.beginComposerEdit(idx) },
+                        onRegenerate = { opts -> viewModel.regenerateMessage(idx, opts) },
+                        onCycleBranch = { dir -> viewModel.cycleBranch(idx - 1, dir) },
+                        onToggleSources = { viewModel.toggleSourcesOpen(idx) },
+                        onExpandSources = { viewModel.expandSources(idx) },
+                        onOpenSettings = viewModel::openSettings,
+                        onPreviewCode = viewModel::openCodePreview,
+                        onDownloadCode = onRequestDownloadCode,
+                        onShowToast = viewModel::showInfoToast,
+                    )
                 }
             }
         }
 
-        if (state.metricsSheetOpen) {
-            MetricsBottomSheet(
-                metrics = state.displayMetrics,
-                activeChat = activeChat,
-                contextWindowFallback = state.settings.contextWindow(),
-                onDismiss = { viewModel.setMetricsSheetOpen(false) },
-            )
-        }
+        JumpLatestPill(
+            visible = userScrolledUp && isStreaming,
+            onClick = {
+                userScrolledUp = false
+                scope.launch {
+                    if (msgs.isNotEmpty()) {
+                        listState.animateScrollToItem(msgs.lastIndex)
+                    }
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp),
+        )
+    }
+}
 
-        if (state.settingsOpen) {
-            SettingsModal(
-                settings = state.settings,
-                pendingImport = state.pendingSettingsImport,
-                onCloseAndSave = viewModel::closeSettingsAndSave,
-                onReset = viewModel::resetSettings,
-                onExportSettings = onRequestExportSettings,
-                onImportSettingsClick = onRequestImportSettings,
-                onConfirmImport = viewModel::confirmSettingsImport,
-                onCancelImport = viewModel::cancelSettingsImport,
-            )
-        }
+@Composable
+private fun StreamingMessageRowSlot(
+    chatId: String,
+    fallbackMsg: ChatMessage,
+    idx: Int,
+    branchCount: Int,
+    activeBranchIdx: Int,
+    effortTiers: List<String>?,
+    viewModel: OmniViewModel,
+    onDownloadCode: (code: String, language: String) -> Unit,
+) {
+    // Only this single streaming bubble observes live token and status updates
+    val streamingMap by viewModel.streamingMessages.collectAsStateWithLifecycle()
+    val statusMap by viewModel.liveStatusLabels.collectAsStateWithLifecycle()
+    val liveMsg = streamingMap[chatId] ?: fallbackMsg
 
-        state.codePreview?.let { preview ->
-            CodePreviewModal(
-                preview = preview,
-                onDismiss = viewModel::closeCodePreview,
-            )
+    MessageRow(
+        msg = liveMsg,
+        branchCount = branchCount,
+        activeBranchIdx = activeBranchIdx,
+        isStreaming = true,
+        liveStatusLabel = statusMap[chatId],
+        effortTiers = effortTiers,
+        onEditUserMessage = { viewModel.beginComposerEdit(idx) },
+        onRegenerate = { opts -> viewModel.regenerateMessage(idx, opts) },
+        onCycleBranch = { dir -> viewModel.cycleBranch(idx - 1, dir) },
+        onToggleSources = { viewModel.toggleSourcesOpen(idx) },
+        onExpandSources = { viewModel.expandSources(idx) },
+        onOpenSettings = viewModel::openSettings,
+        onPreviewCode = viewModel::openCodePreview,
+        onDownloadCode = onDownloadCode,
+        onShowToast = viewModel::showInfoToast,
+    )
+}
+
+@Composable
+private fun MetricsBarSlot(
+    activeChat: ActiveChatUiState,
+    viewModel: OmniViewModel,
+) {
+    val overlays by viewModel.overlayState.collectAsStateWithLifecycle()
+    MetricsSummaryBar(
+        metrics = activeChat.displayMetrics,
+        isOpen = overlays.metricsSheetOpen,
+        onToggle = { viewModel.setMetricsSheetOpen(!overlays.metricsSheetOpen) },
+        modifier = Modifier.padding(bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun ActiveComposerSlot(
+    incognito: Boolean,
+    isStreaming: Boolean,
+    agentModeOn: Boolean,
+    isRecordingVoice: Boolean,
+    viewModel: OmniViewModel,
+    onRequestAttachFiles: () -> Unit,
+    onRequestVoiceDictation: () -> Unit,
+) {
+    val composer by viewModel.composerState.collectAsStateWithLifecycle()
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+
+    ComposerCard(
+        text = composer.text,
+        settings = settings,
+        incognito = incognito,
+        isStreaming = isStreaming,
+        isEditing = composer.editingState != null,
+        agentModeOn = agentModeOn,
+        codeMode = composer.codeMode,
+        webSearch = composer.webSearch,
+        activeTemplate = composer.activeTemplate,
+        pendingFiles = composer.pendingFiles,
+        isRecordingVoice = isRecordingVoice,
+        showFooterNote = true,
+        onTextChange = viewModel::onComposerTextChange,
+        onSend = { viewModel.sendMessage() },
+        onStop = viewModel::stopGeneration,
+        onCancelEdit = viewModel::cancelMessageEdit,
+        onApplyEdit = viewModel::applyMessageEdit,
+        onAttachClick = onRequestAttachFiles,
+        onRemoveFile = viewModel::removePendingFile,
+        onToggleAgent = viewModel::toggleAgentMode,
+        onApplySlashTemplate = viewModel::applySlashTemplate,
+        onDismissCodeMode = viewModel::dismissCodeMode,
+        onDismissWebSearch = viewModel::dismissWebSearch,
+        onDismissTemplate = viewModel::dismissActiveTemplate,
+        onSelectModel = viewModel::selectModel,
+        onSaveCustomModel = viewModel::saveQuickCustomModel,
+        onDeleteCustomModel = viewModel::deleteCustomModel,
+        onSelectEffort = viewModel::selectEffort,
+        onToggleThinking = viewModel::toggleThinking,
+        onMicClick = onRequestVoiceDictation,
+        onOpenSettings = viewModel::openSettings,
+    )
+}
+
+@Composable
+private fun ToastOverlaySlot(
+    viewModel: OmniViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val colors = OmniTheme.colors
+    val toast by viewModel.toastState.collectAsStateWithLifecycle()
+
+    AnimatedVisibility(
+        visible = toast != null,
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 },
+        modifier = modifier,
+    ) {
+        toast?.let { t ->
+            val bg = if (t.isInfo) colors.toastInfoBg else colors.toastErrorBg
+            val border = if (t.isInfo) colors.toastInfoBorder else colors.toastErrorBorder
+            val fg = if (t.isInfo) colors.toastInfoText else colors.toastErrorText
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(bg)
+                    .border(1.dp, border, RoundedCornerShape(12.dp))
+                    .clickable(onClick = viewModel::dismissToast)
+                    .padding(start = 16.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = t.text,
+                    color = fg,
+                    fontFamily = InterFontFamily,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                    imageVector = OmniIcons.Close,
+                    contentDescription = "Dismiss",
+                    tint = fg.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable(onClick = viewModel::dismissToast),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun OverlaysSlot(
+    viewModel: OmniViewModel,
+    onRequestExportSettings: (OmniSettings) -> Unit,
+    onRequestImportSettings: () -> Unit,
+) {
+    val overlays by viewModel.overlayState.collectAsStateWithLifecycle()
+
+    if (overlays.metricsSheetOpen) {
+        val activeChat by viewModel.activeChatState.collectAsStateWithLifecycle()
+        val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+        val ctxFallback = remember(
+            settings.provider,
+            settings.model,
+            settings.customModelId,
+            settings.customModelCtx,
+            settings.customModels,
+            settings.quickCustomModels,
+        ) { settings.contextWindow() }
+        MetricsBottomSheet(
+            metrics = activeChat.displayMetrics,
+            chatTokenTotals = activeChat.chatTokenTotals,
+            contextWindowFallback = ctxFallback,
+            onDismiss = { viewModel.setMetricsSheetOpen(false) },
+        )
+    }
+
+    if (overlays.settingsOpen) {
+        val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+        SettingsModal(
+            settings = settings,
+            pendingImport = overlays.pendingSettingsImport,
+            onCloseAndSave = viewModel::closeSettingsAndSave,
+            onReset = viewModel::resetSettings,
+            onExportSettings = onRequestExportSettings,
+            onImportSettingsClick = onRequestImportSettings,
+            onConfirmImport = viewModel::confirmSettingsImport,
+            onCancelImport = viewModel::cancelSettingsImport,
+        )
+    }
+
+    overlays.codePreview?.let { preview ->
+        CodePreviewModal(
+            preview = preview,
+            onDismiss = viewModel::closeCodePreview,
+        )
     }
 }
 
@@ -488,4 +714,3 @@ private fun JumpLatestPill(
         }
     }
 }
-

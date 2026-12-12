@@ -26,6 +26,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,8 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.wimmboo.omni.data.model.Chat
 import dev.wimmboo.omni.data.model.MessageMetrics
+import dev.wimmboo.omni.domain.ChatTokenTotals
 import dev.wimmboo.omni.domain.MetricPhases
 import dev.wimmboo.omni.domain.MetricsCalculator
 import dev.wimmboo.omni.ui.icons.OmniIcons
@@ -58,6 +59,7 @@ fun MetricsSummaryBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = OmniTheme.colors
+    val summaryAnnotated = remember(metrics, colors) { buildMetricsSummaryText(metrics, colors) }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -90,7 +92,6 @@ fun MetricsSummaryBar(
 
         Spacer(Modifier.width(12.dp))
 
-        val summaryAnnotated = buildMetricsSummaryText(metrics, colors)
         Text(
             text = summaryAnnotated,
             fontFamily = JetBrainsMonoFontFamily,
@@ -149,7 +150,7 @@ private fun buildMetricsSummaryText(m: MessageMetrics?, colors: OmniColorPalette
 @Composable
 fun MetricsBottomSheet(
     metrics: MessageMetrics?,
-    activeChat: Chat?,
+    chatTokenTotals: ChatTokenTotals,
     contextWindowFallback: Int,
     onDismiss: () -> Unit,
 ) {
@@ -208,7 +209,7 @@ fun MetricsBottomSheet(
                 val estIn = (m.inputEstimated == true) || legacyEst
                 val estOut = (m.outputEstimated == true) || legacyEst
                 val ctxEst = m.contextEstimated ?: (estIn || estOut)
-                val phases = MetricsCalculator.metricPhases(m)
+                val phases = remember(m) { MetricsCalculator.metricPhases(m) }
                 val fromServer = m.rateSource == "server"
                 val promptFromServer = m.promptRateSource == "server" || (m.promptRateSource == null && fromServer)
                 val rateNote = if (fromServer) "from ${m.rateEngine ?: "the server"}" else "measured on-device"
@@ -222,79 +223,89 @@ fun MetricsBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     // Row 1: Speed (Gen t/s, Prefill t/s)
-                    val speedCells = buildList<@Composable (Modifier) -> Unit> {
-                        val genTs = m.generationTokensPerSecond
-                        if (genTs != null) {
-                            val tier = MetricsCalculator.pickSpeedTier(genTs)
-                            val sub = buildList {
-                                add(tier.word)
-                                if (m.genWindowMs != null) add("over ${MetricsCalculator.formatMs(m.genWindowMs)}")
-                                else if (fromServer) add(rateNote)
-                                else if (phases != null) add("over ${MetricsCalculator.formatMs(phases.think + phases.gen)}")
-                                else add(rateNote)
-                            }.joinToString(" \u00b7 ")
-                            add { mod ->
+                    val genTs = m.generationTokensPerSecond
+                    val promptTs = m.promptTokensPerSecond
+                    if (genTs != null || promptTs != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (genTs != null) {
+                                val tier = MetricsCalculator.pickSpeedTier(genTs)
+                                val sub = remember(genTs, m.genWindowMs, fromServer, phases, rateNote) {
+                                    buildList {
+                                        add(tier.word)
+                                        if (m.genWindowMs != null) add("over ${MetricsCalculator.formatMs(m.genWindowMs)}")
+                                        else if (fromServer) add(rateNote)
+                                        else if (phases != null) add("over ${MetricsCalculator.formatMs(phases.think + phases.gen)}")
+                                        else add(rateNote)
+                                    }.joinToString(" \u00b7 ")
+                                }
                                 MetricCell(
                                     label = "GEN T/S",
                                     value = "${if (estOut) "~" else ""}${MetricsCalculator.formatRate(genTs)} t/s",
                                     valueColor = if (estOut) colors.textSecondary else speedColor(tier.tone, colors),
                                     estimated = estOut,
                                     sub = sub,
-                                    modifier = mod,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
-                        }
-                        val promptTs = m.promptTokensPerSecond
-                        if (promptTs != null) {
-                            add { mod ->
+                            if (promptTs != null) {
                                 MetricCell(
                                     label = "PREFILL T/S",
                                     value = "${if (estIn) "~" else ""}${MetricsCalculator.formatRate(promptTs)} t/s",
                                     valueColor = if (estIn) colors.textSecondary else colors.text,
                                     estimated = estIn,
                                     sub = promptRateNote,
-                                    modifier = mod,
+                                    modifier = Modifier.weight(1f),
                                 )
+                            }
+                            if (genTs == null || promptTs == null) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
-                    MetricPairRow(speedCells)
 
                     // Row 2: Latency (TTFT, Total)
-                    val latencyCells = buildList<@Composable (Modifier) -> Unit> {
-                        if (m.ttftMs != null) {
-                            val sub = if ((m.thinkMs ?: 0.0) > 0.0) {
-                                "+${MetricsCalculator.formatMs(m.thinkMs)} to answer"
-                            } else ""
-                            add { mod ->
+                    if (m.ttftMs != null || m.totalDurationMs != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (m.ttftMs != null) {
+                                val sub = if ((m.thinkMs ?: 0.0) > 0.0) {
+                                    "+${MetricsCalculator.formatMs(m.thinkMs)} to answer"
+                                } else ""
                                 MetricCell(
                                     label = "TTFT",
                                     value = MetricsCalculator.formatMs(m.ttftMs),
                                     valueColor = colors.text,
                                     estimated = false,
                                     sub = sub,
-                                    modifier = mod,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
-                        }
-                        if (m.totalDurationMs != null) {
-                            val durSub = buildList {
-                                if (m.turns > 1) add("${m.turns} turns")
-                                if (m.toolCalls > 0) add("${m.toolCalls} tool call${if (m.toolCalls != 1) "s" else ""}")
-                            }.joinToString(" \u00b7 ")
-                            add { mod ->
+                            if (m.totalDurationMs != null) {
+                                val durSub = remember(m.turns, m.toolCalls) {
+                                    buildList {
+                                        if (m.turns > 1) add("${m.turns} turns")
+                                        if (m.toolCalls > 0) add("${m.toolCalls} tool call${if (m.toolCalls != 1) "s" else ""}")
+                                    }.joinToString(" \u00b7 ")
+                                }
                                 MetricCell(
                                     label = "TOTAL",
                                     value = MetricsCalculator.formatMs(m.totalDurationMs),
                                     valueColor = colors.text,
                                     estimated = false,
                                     sub = durSub,
-                                    modifier = mod,
+                                    modifier = Modifier.weight(1f),
                                 )
+                            }
+                            if (m.ttftMs == null || m.totalDurationMs == null) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
-                    MetricPairRow(latencyCells)
 
                     // Wide: Time breakdown bar + legend
                     if (phases != null) {
@@ -302,45 +313,52 @@ fun MetricsBottomSheet(
                     }
 
                     // Row 3: Tokens (Input, Output)
-                    val tokenCells = buildList<@Composable (Modifier) -> Unit> {
-                        if (m.inputTokens != null) {
-                            val inSub = buildList {
-                                if ((m.cachedTokens ?: 0L) > 0L) add("${MetricsCalculator.fmtInt(m.cachedTokens!!)} cached")
-                                if ((m.cacheWriteTokens ?: 0L) > 0L) add("${MetricsCalculator.fmtInt(m.cacheWriteTokens!!)} written")
-                                if (m.turns > 1) add("over ${m.turns} turns")
-                            }.joinToString(" \u00b7 ")
-                            add { mod ->
+                    if (m.inputTokens != null || m.outputTokens != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (m.inputTokens != null) {
+                                val inSub = remember(m.cachedTokens, m.cacheWriteTokens, m.turns) {
+                                    buildList {
+                                        if ((m.cachedTokens ?: 0L) > 0L) add("${MetricsCalculator.fmtInt(m.cachedTokens!!)} cached")
+                                        if ((m.cacheWriteTokens ?: 0L) > 0L) add("${MetricsCalculator.fmtInt(m.cacheWriteTokens!!)} written")
+                                        if (m.turns > 1) add("over ${m.turns} turns")
+                                    }.joinToString(" \u00b7 ")
+                                }
                                 MetricCell(
                                     label = "INPUT",
                                     value = "${if (estIn) "~" else ""}${MetricsCalculator.fmtInt(m.inputTokens)}",
                                     valueColor = if (estIn) colors.textSecondary else colors.text,
                                     estimated = estIn,
                                     sub = inSub,
-                                    modifier = mod,
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
-                        }
-                        if (m.outputTokens != null) {
-                            val outSub = buildList {
-                                val rTok = m.reasoningTokens ?: 0L
-                                if (rTok > 0L && rTok <= m.outputTokens) {
-                                    add("${MetricsCalculator.fmtInt(rTok)} reasoning")
-                                    add("${MetricsCalculator.fmtInt(m.outputTokens - rTok)} visible")
+                            if (m.outputTokens != null) {
+                                val outSub = remember(m.outputTokens, m.reasoningTokens) {
+                                    buildList {
+                                        val rTok = m.reasoningTokens ?: 0L
+                                        if (rTok > 0L && rTok <= m.outputTokens) {
+                                            add("${MetricsCalculator.fmtInt(rTok)} reasoning")
+                                            add("${MetricsCalculator.fmtInt(m.outputTokens - rTok)} visible")
+                                        }
+                                    }.joinToString(" \u00b7 ")
                                 }
-                            }.joinToString(" \u00b7 ")
-                            add { mod ->
                                 MetricCell(
                                     label = "OUTPUT",
                                     value = "${if (estOut) "~" else ""}${MetricsCalculator.fmtInt(m.outputTokens)}",
                                     valueColor = if (estOut) colors.textSecondary else colors.text,
                                     estimated = estOut,
                                     sub = outSub,
-                                    modifier = mod,
+                                    modifier = Modifier.weight(1f),
                                 )
+                            }
+                            if (m.inputTokens == null || m.outputTokens == null) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
-                    MetricPairRow(tokenCells)
 
                     // Wide: Context usage
                     val ctxMax = if (m.contextWindow > 0) m.contextWindow else contextWindowFallback
@@ -395,36 +413,39 @@ fun MetricsBottomSheet(
                     }
 
                     // Wide: Billed this chat
-                    val totals = MetricsCalculator.chatTokenTotals(activeChat)
-                    if (totals.replies > 0) {
-                        val totalSub = buildString {
-                            append(MetricsCalculator.fmtInt(totals.input + totals.output))
-                            append(" across ${totals.replies} repl${if (totals.replies != 1) "ies" else "y"}")
-                            if (totals.cached > 0L) append(" \u00b7 ${MetricsCalculator.fmtInt(totals.cached)} cached")
+                    if (chatTokenTotals.replies > 0) {
+                        val totalSub = remember(chatTokenTotals) {
+                            buildString {
+                                append(MetricsCalculator.fmtInt(chatTokenTotals.input + chatTokenTotals.output))
+                                append(" across ${chatTokenTotals.replies} repl${if (chatTokenTotals.replies != 1) "ies" else "y"}")
+                                if (chatTokenTotals.cached > 0L) append(" \u00b7 ${MetricsCalculator.fmtInt(chatTokenTotals.cached)} cached")
+                            }
                         }
                         MetricCell(
                             label = "BILLED THIS CHAT",
-                            value = "${if (totals.inputEstimated) "~" else ""}${MetricsCalculator.fmtInt(totals.input)} in / ${if (totals.outputEstimated) "~" else ""}${MetricsCalculator.fmtInt(totals.output)} out",
-                            valueColor = if (totals.inputEstimated && totals.outputEstimated) colors.textSecondary else colors.text,
-                            estimated = totals.inputEstimated && totals.outputEstimated,
+                            value = "${if (chatTokenTotals.inputEstimated) "~" else ""}${MetricsCalculator.fmtInt(chatTokenTotals.input)} in / ${if (chatTokenTotals.outputEstimated) "~" else ""}${MetricsCalculator.fmtInt(chatTokenTotals.output)} out",
+                            valueColor = if (chatTokenTotals.inputEstimated && chatTokenTotals.outputEstimated) colors.textSecondary else colors.text,
+                            estimated = chatTokenTotals.inputEstimated && chatTokenTotals.outputEstimated,
                             sub = totalSub,
                         )
                     }
 
                     // Provenance footer
-                    val notes = buildList<Pair<String, Boolean>> {
-                        if (m.partial) add("partial \u2014 the reply did not finish" to true)
-                        MetricsCalculator.STOP_REASON_TEXT[m.stopReason]?.let { text ->
-                            add(text to (m.stopReason != "stop_sequence"))
+                    val notes = remember(m, estIn, estOut) {
+                        buildList<Pair<String, Boolean>> {
+                            if (m.partial) add("partial \u2014 the reply did not finish" to true)
+                            MetricsCalculator.STOP_REASON_TEXT[m.stopReason]?.let { text ->
+                                add(text to (m.stopReason != "stop_sequence"))
+                            }
+                            if (m.rateUnmeasurable) add("arrived too fast to time a generation rate" to false)
+                            when {
+                                estIn && estOut -> add("counts estimated from text length" to false)
+                                estIn -> add("input estimated from text length" to false)
+                                estOut -> add("output estimated from text length" to false)
+                                else -> add("counts reported by the provider" to false)
+                            }
+                            if (!m.rateEngine.isNullOrEmpty()) add("timings from ${m.rateEngine}" to false)
                         }
-                        if (m.rateUnmeasurable) add("arrived too fast to time a generation rate" to false)
-                        when {
-                            estIn && estOut -> add("counts estimated from text length" to false)
-                            estIn -> add("input estimated from text length" to false)
-                            estOut -> add("output estimated from text length" to false)
-                            else -> add("counts reported by the provider" to false)
-                        }
-                        if (!m.rateEngine.isNullOrEmpty()) add("timings from ${m.rateEngine}" to false)
                     }
                     if (notes.isNotEmpty()) {
                         HorizontalDivider(color = colors.border, thickness = 1.dp)
@@ -451,22 +472,6 @@ fun MetricsBottomSheet(
 }
 
 @Composable
-private fun MetricPairRow(cells: List<@Composable (Modifier) -> Unit>) {
-    if (cells.isEmpty()) return
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        cells.forEach { cell ->
-            cell(Modifier.weight(1f))
-        }
-        if (cells.size == 1) {
-            Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
 private fun MetricCell(
     label: String,
     value: String,
@@ -476,6 +481,23 @@ private fun MetricCell(
     modifier: Modifier = Modifier,
 ) {
     val colors = OmniTheme.colors
+    val formattedValue = remember(value, valueColor, estimated) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = valueColor)) { append(value) }
+            if (estimated) {
+                withStyle(
+                    SpanStyle(
+                        color = valueColor.copy(alpha = 0.65f),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        baselineShift = BaselineShift.Superscript,
+                    ),
+                ) {
+                    append(" est")
+                }
+            }
+        }
+    }
     Column(modifier = modifier) {
         Text(
             text = label,
@@ -487,21 +509,7 @@ private fun MetricCell(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = buildAnnotatedString {
-                withStyle(SpanStyle(color = valueColor)) { append(value) }
-                if (estimated) {
-                    withStyle(
-                        SpanStyle(
-                            color = valueColor.copy(alpha = 0.65f),
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            baselineShift = BaselineShift.Superscript,
-                        ),
-                    ) {
-                        append(" est")
-                    }
-                }
-            },
+            text = formattedValue,
             fontFamily = JetBrainsMonoFontFamily,
             fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium,
@@ -522,12 +530,14 @@ private fun MetricCell(
 @Composable
 private fun TimeBreakdownCell(phases: MetricPhases) {
     val colors = OmniTheme.colors
-    val items = listOf(
-        Triple("prefill", phases.wait, colors.speed1),
-        Triple("reasoning", phases.think, colors.speed2),
-        Triple("answer", phases.gen, colors.speed3),
-        Triple("tools", phases.tool, colors.speed4),
-    ).filter { it.second > 0.0 }
+    val items = remember(phases, colors) {
+        listOf(
+            Triple("prefill", phases.wait, colors.speed1),
+            Triple("reasoning", phases.think, colors.speed2),
+            Triple("answer", phases.gen, colors.speed3),
+            Triple("tools", phases.tool, colors.speed4),
+        ).filter { it.second > 0.0 }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(

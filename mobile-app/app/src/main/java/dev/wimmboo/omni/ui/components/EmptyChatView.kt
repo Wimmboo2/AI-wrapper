@@ -28,7 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.wimmboo.omni.ui.OmniUiState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.wimmboo.omni.ui.OmniViewModel
 import dev.wimmboo.omni.ui.icons.OmniIcons
 import dev.wimmboo.omni.ui.theme.InstrumentSerifFontFamily
@@ -38,7 +39,8 @@ import dev.wimmboo.omni.ui.theme.OmniTheme
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmptyChatView(
-    state: OmniUiState,
+    incognito: Boolean,
+    agentModeOn: Boolean,
     isRecordingVoice: Boolean,
     viewModel: OmniViewModel,
     onAttachClick: () -> Unit,
@@ -46,8 +48,8 @@ fun EmptyChatView(
     modifier: Modifier = Modifier,
 ) {
     val colors = OmniTheme.colors
-    val greeting = remember(state.incognito) {
-        if (state.incognito) {
+    val greeting = remember(incognito) {
+        if (incognito) {
             "This chat stays between us"
         } else {
             val headings = listOf(
@@ -90,41 +92,13 @@ fun EmptyChatView(
             )
         }
 
-        val showMissingNote = !state.incognito &&
-            (state.settings.effectiveApiKey().isBlank() || !state.settings.hasValidEndpoint())
-
-        ComposerCard(
-            text = state.composerText,
-            settings = state.settings,
-            incognito = state.incognito,
-            isStreaming = false,
-            isEditing = state.editingState != null,
-            agentModeOn = state.activeChat?.agentMode == true,
-            codeMode = state.codeMode,
-            webSearch = state.webSearch,
-            activeTemplate = state.activeTemplate,
-            pendingFiles = state.pendingFiles,
+        EmptyChatComposerSlot(
+            incognito = incognito,
+            agentModeOn = agentModeOn,
             isRecordingVoice = isRecordingVoice,
-            showFooterNote = showMissingNote,
-            onTextChange = viewModel::onComposerTextChange,
-            onSend = { viewModel.sendMessage() },
-            onStop = viewModel::stopGeneration,
-            onCancelEdit = viewModel::cancelMessageEdit,
-            onApplyEdit = viewModel::applyMessageEdit,
+            viewModel = viewModel,
             onAttachClick = onAttachClick,
-            onRemoveFile = viewModel::removePendingFile,
-            onToggleAgent = viewModel::toggleAgentMode,
-            onApplySlashTemplate = viewModel::applySlashTemplate,
-            onDismissCodeMode = viewModel::dismissCodeMode,
-            onDismissWebSearch = viewModel::dismissWebSearch,
-            onDismissTemplate = viewModel::dismissActiveTemplate,
-            onSelectModel = viewModel::selectModel,
-            onSaveCustomModel = viewModel::saveQuickCustomModel,
-            onDeleteCustomModel = viewModel::deleteCustomModel,
-            onSelectEffort = viewModel::selectEffort,
-            onToggleThinking = viewModel::toggleThinking,
             onMicClick = onMicClick,
-            onOpenSettings = viewModel::openSettings,
         )
 
         Spacer(Modifier.height(16.dp))
@@ -141,7 +115,7 @@ fun EmptyChatView(
             PromptChip(OmniIcons.HelpCircle, "Omni's choice") { viewModel.applySuggestionChip("choice") }
         }
 
-        if (state.incognito) {
+        if (incognito) {
             Text(
                 text = "Chats in incognito aren\u2019t written to local storage. Closing the app clears them.",
                 color = colors.textFaint,
@@ -153,6 +127,56 @@ fun EmptyChatView(
             )
         }
     }
+}
+
+@Composable
+private fun EmptyChatComposerSlot(
+    incognito: Boolean,
+    agentModeOn: Boolean,
+    isRecordingVoice: Boolean,
+    viewModel: OmniViewModel,
+    onAttachClick: () -> Unit,
+    onMicClick: () -> Unit,
+) {
+    val composer by viewModel.composerState.collectAsStateWithLifecycle()
+    val settings by viewModel.settingsState.collectAsStateWithLifecycle()
+    val showMissingNote = remember(incognito, settings.apiEndpoint, settings.provider, settings.apiKey, settings.apiKeys) {
+        !incognito && (settings.effectiveApiKey().isBlank() || !settings.hasValidEndpoint())
+    }
+
+    ComposerCard(
+        text = composer.text,
+        settings = settings,
+        incognito = incognito,
+        isStreaming = false,
+        isEditing = composer.editingState != null,
+        agentModeOn = agentModeOn,
+        codeMode = composer.codeMode,
+        webSearch = composer.webSearch,
+        activeTemplate = composer.activeTemplate,
+        pendingFiles = composer.pendingFiles,
+        isRecordingVoice = isRecordingVoice,
+        showFooterNote = showMissingNote,
+        onTextChange = viewModel::onComposerTextChange,
+        onSend = { viewModel.sendMessage() },
+        onStop = viewModel::stopGeneration,
+        onCancelEdit = viewModel::cancelMessageEdit,
+        onApplyEdit = viewModel::applyMessageEdit,
+        onAttachClick = onAttachClick,
+        onRemoveFile = viewModel::removePendingFile,
+        onToggleAgent = viewModel::toggleAgentMode,
+        onApplySlashTemplate = viewModel::applySlashTemplate,
+        onDismissCodeMode = viewModel::dismissCodeMode,
+        onDismissWebSearch = viewModel::dismissWebSearch,
+        onDismissTemplate = viewModel::dismissActiveTemplate,
+        onSelectModel = viewModel::selectModel,
+        onSaveCustomModel = viewModel::saveQuickCustomModel,
+        onDeleteCustomModel = viewModel::deleteCustomModel,
+        onSelectEffort = viewModel::selectEffort,
+        onToggleThinking = viewModel::toggleThinking,
+        onMicClick = onMicClick,
+        onOpenSettings = viewModel::openSettings,
+    )
 }
 
 @Composable

@@ -2,7 +2,6 @@ package dev.wimmboo.omni.ui.components
 
 import android.graphics.BitmapFactory
 import android.util.Base64
-import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -56,6 +53,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -63,10 +61,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.wimmboo.omni.data.model.Chat
 import dev.wimmboo.omni.data.model.ChatMessage
 import dev.wimmboo.omni.data.model.SearchData
+import dev.wimmboo.omni.data.model.ToolCallRecord
+import dev.wimmboo.omni.data.model.ToolResultRecord
 import dev.wimmboo.omni.data.model.ToolStep
+import dev.wimmboo.omni.domain.BoundedLruCache
 import dev.wimmboo.omni.ui.SendOptions
 import dev.wimmboo.omni.ui.icons.OmniIcons
 import dev.wimmboo.omni.ui.markdown.OmniMarkdown
@@ -78,12 +78,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.math.max
 
 @Composable
 fun MessageRow(
     msg: ChatMessage,
-    msgIndex: Int,
-    chat: Chat,
+    branchCount: Int,
+    activeBranchIdx: Int,
     isStreaming: Boolean,
     liveStatusLabel: String?,
     effortTiers: List<String>?,
@@ -197,13 +198,6 @@ fun MessageRow(
 
                 // Assistant actions bar (Copy, Branch switcher, Regenerate menu — NO TTS!)
                 if (!isStreaming && (msg.content.isNotEmpty() || !msg.steps.isNullOrEmpty())) {
-                    val parentIdx = msgIndex - 1
-                    val branchList = if (parentIdx >= 0) chat.branches[parentIdx.toString()] else null
-                    val branchCount = branchList?.size ?: 0
-                    val activeBranchIdx = if (branchCount > 0) {
-                        (chat.branchActive[parentIdx.toString()] ?: branchCount).coerceIn(0, branchCount)
-                    } else 0
-
                     AssistantMessageActions(
                         content = msg.content,
                         usedWebSearch = !msg.search?.sources.isNullOrEmpty(),
@@ -220,21 +214,23 @@ fun MessageRow(
     }
 }
 
+private val USER_BUBBLE_SHAPE = RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
+
 @Composable
 private fun UserMessageContent(msg: ChatMessage) {
     val colors = OmniTheme.colors
     val imageUrls = remember(msg.apiContent) { msg.extractImageDataUrls() }
-    val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 18.dp)
+    val maxImgPx = with(LocalDensity.current) { 260.dp.roundToPx() }.coerceIn(512, 1024)
 
     Column(
         modifier = Modifier
-            .clip(shape)
+            .clip(USER_BUBBLE_SHAPE)
             .background(colors.bgUserBubble)
             .padding(horizontal = 15.dp, vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         imageUrls.forEach { dataUrl ->
-            val bitmap = rememberDecodedDataUrlBitmap(dataUrl)
+            val bitmap = rememberDecodedDataUrlBitmap(dataUrl, maxDimPx = maxImgPx)
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap,
@@ -504,14 +500,14 @@ private fun MsgActionButton(
 private fun ThinkingLiveRow(baseLabel: String) {
     val colors = OmniTheme.colors
     val inf = rememberInfiniteTransition(label = "thinkPulse")
-    val dotAlpha by inf.animateFloat(
+    val dotAlpha = inf.animateFloat(
         initialValue = 0.35f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
         label = "thinkDotAlpha",
     )
     val shouldAnimateDots = baseLabel.endsWith(".") && !baseLabel.endsWith("\u2026")
-    val cleanBase = baseLabel.trimEnd('.')
+    val cleanBase = remember(baseLabel) { baseLabel.trimEnd('.') }
     var dotCount by remember(baseLabel) { mutableIntStateOf(1) }
 
     LaunchedEffect(baseLabel) {
@@ -532,7 +528,7 @@ private fun ThinkingLiveRow(baseLabel: String) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .graphicsLayer { alpha = dotAlpha }
+                .graphicsLayer { alpha = dotAlpha.value }
                 .clip(CircleShape)
                 .background(colors.accent),
         )
@@ -559,7 +555,7 @@ private fun ThinkingDetailsBlock(
         if (thinkingComplete) expanded = false
     }
 
-    val chevronAngle by animateFloatAsState(
+    val chevronAngle = animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
         animationSpec = tween(200),
         label = "thinkChevron",
@@ -580,7 +576,7 @@ private fun ThinkingDetailsBlock(
                 tint = colors.textFaint,
                 modifier = Modifier
                     .size(12.dp)
-                    .rotate(chevronAngle),
+                    .graphicsLayer { rotationZ = chevronAngle.value },
             )
             Text(
                 text = "Thought process",
@@ -628,7 +624,6 @@ private fun ToolStepsBlock(
     onDownloadCode: (String, String) -> Unit,
     onCopyToast: (String) -> Unit,
 ) {
-    val colors = OmniTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -649,106 +644,121 @@ private fun ToolStepsBlock(
                 )
             }
             step.calls.forEachIndexed { idx, call ->
-                val result = step.results.getOrNull(idx)
-                val failed = result != null && result.content.startsWith("Error:")
-                var open by remember { mutableStateOf(false) }
+                ToolCallCard(
+                    call = call,
+                    result = step.results.getOrNull(idx),
+                    cardKey = "${call.id}_$idx",
+                )
+            }
+        }
+    }
+}
 
-                val label = when (call.name) {
-                    "run_python" -> "Ran Python"
-                    "run_bash" -> "Ran shell"
-                    "write_file" -> "Wrote file"
-                    "read_file" -> "Read file"
-                    else -> call.name
-                }
-                val argText = call.args["code"]?.jsonPrimitive?.contentOrNull
-                    ?: call.args["script"]?.jsonPrimitive?.contentOrNull
-                    ?: call.args["content"]?.jsonPrimitive?.contentOrNull
-                    ?: call.args["path"]?.jsonPrimitive?.contentOrNull
+@Composable
+private fun ToolCallCard(
+    call: ToolCallRecord,
+    result: ToolResultRecord?,
+    cardKey: String,
+) {
+    val colors = OmniTheme.colors
+    val failed = result != null && result.content.startsWith("Error:")
+    var open by remember(cardKey) { mutableStateOf(false) }
 
-                val borderColor = if (failed) Color(0x59EF4444) else colors.borderSoft
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.bgElevated)
-                        .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { open = !open }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = OmniIcons.Code,
-                            contentDescription = null,
-                            tint = (if (failed) colors.textFaint else colors.textMuted).copy(alpha = 0.75f),
-                            modifier = Modifier.size(14.dp),
-                        )
+    val label = when (call.name) {
+        "run_python" -> "Ran Python"
+        "run_bash" -> "Ran shell"
+        "write_file" -> "Wrote file"
+        "read_file" -> "Read file"
+        else -> call.name
+    }
+    val argText = remember(call.args) {
+        call.args["code"]?.jsonPrimitive?.contentOrNull
+            ?: call.args["script"]?.jsonPrimitive?.contentOrNull
+            ?: call.args["content"]?.jsonPrimitive?.contentOrNull
+            ?: call.args["path"]?.jsonPrimitive?.contentOrNull
+    }
+
+    val borderColor = if (failed) Color(0x59EF4444) else colors.borderSoft
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.bgElevated)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { open = !open }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = OmniIcons.Code,
+                contentDescription = null,
+                tint = (if (failed) colors.textFaint else colors.textMuted).copy(alpha = 0.75f),
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = label,
+                color = if (failed) colors.textFaint else colors.textMuted,
+                fontFamily = InterFontFamily,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = OmniIcons.ChevronDown,
+                contentDescription = null,
+                tint = colors.textFaint,
+                modifier = Modifier
+                    .size(13.dp)
+                    .rotate(if (open) 180f else 0f),
+            )
+        }
+
+        AnimatedVisibility(visible = open) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(color = colors.borderSoft, thickness = 1.dp)
+                if (!argText.isNullOrEmpty()) {
+                    SelectionContainer {
                         Text(
-                            text = label,
-                            color = if (failed) colors.textFaint else colors.textMuted,
-                            fontFamily = InterFontFamily,
-                            fontSize = 13.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = OmniIcons.ChevronDown,
-                            contentDescription = null,
-                            tint = colors.textFaint,
+                            text = argText,
+                            color = colors.textMuted,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 18.5.sp,
                             modifier = Modifier
-                                .size(13.dp)
-                                .rotate(if (open) 180f else 0f),
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                         )
                     }
-
-                    AnimatedVisibility(visible = open) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            HorizontalDivider(color = colors.borderSoft, thickness = 1.dp)
-                            if (!argText.isNullOrEmpty()) {
-                                SelectionContainer {
-                                    Text(
-                                        text = argText,
-                                        color = colors.textMuted,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.5.sp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 260.dp)
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    )
-                                }
-                            }
-                            if (result != null && result.content.isNotEmpty()) {
-                                HorizontalDivider(color = colors.borderSoft, thickness = 1.dp)
-                                Text(
-                                    text = "OUTPUT",
-                                    color = colors.textFaint,
-                                    fontFamily = InterFontFamily,
-                                    fontSize = 11.sp,
-                                    letterSpacing = 0.4.sp,
-                                    modifier = Modifier.padding(start = 12.dp, top = 8.dp),
-                                )
-                                SelectionContainer {
-                                    Text(
-                                        text = result.content,
-                                        color = colors.textFaint,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.5.sp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 260.dp)
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    )
-                                }
-                            }
-                        }
+                }
+                if (result != null && result.content.isNotEmpty()) {
+                    HorizontalDivider(color = colors.borderSoft, thickness = 1.dp)
+                    Text(
+                        text = "OUTPUT",
+                        color = colors.textFaint,
+                        fontFamily = InterFontFamily,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.4.sp,
+                        modifier = Modifier.padding(start = 12.dp, top = 8.dp),
+                    )
+                    SelectionContainer {
+                        Text(
+                            text = result.content,
+                            color = colors.textFaint,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 18.5.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
                     }
                 }
             }
@@ -764,7 +774,7 @@ private fun SourcesFooter(
 ) {
     val colors = OmniTheme.colors
     val uriHandler = LocalUriHandler.current
-    val chevronRot by animateFloatAsState(
+    val chevronRot = animateFloatAsState(
         targetValue = if (open) 180f else 0f,
         animationSpec = tween(220),
         label = "sourcesChevron",
@@ -834,7 +844,7 @@ private fun SourcesFooter(
                 tint = colors.textMuted.copy(alpha = 0.75f),
                 modifier = Modifier
                     .size(12.dp)
-                    .rotate(chevronRot),
+                    .graphicsLayer { rotationZ = chevronRot.value },
             )
         }
 
@@ -936,17 +946,51 @@ private fun SearchErrorNote(
     }
 }
 
-private val decodedBitmapCache = LruCache<Int, ImageBitmap>(24)
+private data class BitmapCacheKey(
+    val length: Int,
+    val sampleHash: Int,
+    val maxDimPx: Int,
+)
+
+private fun fastDataUrlKey(dataUrl: String, maxDimPx: Int): BitmapCacheKey {
+    val len = dataUrl.length
+    var h = len
+    val headEnd = minOf(len, 64)
+    for (i in 0 until headEnd) {
+        h = 31 * h + dataUrl[i].code
+    }
+    if (len > 128) {
+        val midStart = len / 2 - 16
+        for (i in midStart until midStart + 32) {
+            h = 31 * h + dataUrl[i].code
+        }
+    }
+    if (len > 64) {
+        val tailStart = (len - 64).coerceAtLeast(headEnd)
+        for (i in tailStart until len) {
+            h = 31 * h + dataUrl[i].code
+        }
+    }
+    return BitmapCacheKey(length = len, sampleHash = h, maxDimPx = maxDimPx)
+}
+
+// Cap decoded bitmap cache to ~16 MB (measured in KB) to prevent OOM with image-heavy chats
+private val decodedBitmapCache = BoundedLruCache<BitmapCacheKey, ImageBitmap>(
+    maxSize = 16 * 1024,
+    sizeOf = { _, bmp ->
+        ((bmp.width.toLong() * bmp.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+    },
+)
 
 @Composable
-fun rememberDecodedDataUrlBitmap(dataUrl: String): ImageBitmap? {
+fun rememberDecodedDataUrlBitmap(dataUrl: String, maxDimPx: Int = 780): ImageBitmap? {
     if (dataUrl.isEmpty()) return null
-    val key = dataUrl.hashCode()
+    val key = remember(dataUrl, maxDimPx) { fastDataUrlKey(dataUrl, maxDimPx) }
     var bitmap by remember(key) { mutableStateOf(decodedBitmapCache.get(key)) }
     LaunchedEffect(key) {
         if (bitmap == null) {
             val decoded = withContext(Dispatchers.Default) {
-                decodeDataUrlBitmap(dataUrl)
+                decodeDataUrlBitmap(dataUrl, maxDimPx)
             }
             if (decoded != null) {
                 decodedBitmapCache.put(key, decoded)
@@ -957,12 +1001,24 @@ fun rememberDecodedDataUrlBitmap(dataUrl: String): ImageBitmap? {
     return bitmap
 }
 
-fun decodeDataUrlBitmap(dataUrl: String): ImageBitmap? {
+fun decodeDataUrlBitmap(dataUrl: String, maxDimPx: Int = 780): ImageBitmap? {
     return try {
         val comma = dataUrl.indexOf(',')
         val b64 = if (comma >= 0) dataUrl.substring(comma + 1) else dataUrl
         val bytes = Base64.decode(b64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        if (bytes.isEmpty()) return null
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val srcLong = max(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        if (maxDimPx > 0 && srcLong > maxDimPx) {
+            while (srcLong / (sample * 2) >= maxDimPx) {
+                sample *= 2
+            }
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
     } catch (_: Exception) {
         null
     }

@@ -47,17 +47,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.wimmboo.omni.data.model.Chat
+import dev.wimmboo.omni.ui.SidebarChatItem
 import dev.wimmboo.omni.ui.icons.OmniIcons
 import dev.wimmboo.omni.ui.theme.InterFontFamily
 import dev.wimmboo.omni.ui.theme.OmniTheme
 
 @Composable
 fun SidebarDrawerContent(
-    chats: List<Chat>,
+    items: List<SidebarChatItem>,
     activeChatId: String?,
     incognito: Boolean,
-    incognitoChat: Chat?,
+    incognitoTitle: String?,
     streamingChatIds: Set<String>,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
@@ -72,8 +72,8 @@ fun SidebarDrawerContent(
     onDeleteChat: (String) -> Unit,
 ) {
     val colors = OmniTheme.colors
-    var renameTarget by remember { mutableStateOf<Chat?>(null) }
-    var deleteTarget by remember { mutableStateOf<Chat?>(null) }
+    var renameTarget by remember { mutableStateOf<SidebarChatItem?>(null) }
+    var deleteTarget by remember { mutableStateOf<SidebarChatItem?>(null) }
 
     Column(
         modifier = Modifier
@@ -222,7 +222,7 @@ fun SidebarDrawerContent(
 
         // .chat-list
         if (incognito) {
-            if (incognitoChat != null) {
+            if (incognitoTitle != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -241,7 +241,7 @@ fun SidebarDrawerContent(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        text = incognitoChat.title,
+                        text = incognitoTitle,
                         color = colors.incognito,
                         fontFamily = InterFontFamily,
                         fontSize = 13.sp,
@@ -253,15 +253,7 @@ fun SidebarDrawerContent(
             }
         } else {
             val q = searchQuery.trim().lowercase()
-            val filtered = remember(chats, q) {
-                if (q.isEmpty()) chats
-                else chats.filter { c ->
-                    c.title.lowercase().contains(q) ||
-                        c.messages.any { it.content.lowercase().contains(q) }
-                }
-            }
-
-            if (filtered.isEmpty()) {
+            if (items.isEmpty()) {
                 Text(
                     text = if (q.isNotEmpty()) "No chats match \u201c$q\u201d" else "No recent chats",
                     color = colors.textFaint,
@@ -278,31 +270,26 @@ fun SidebarDrawerContent(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     items(
-                        items = filtered,
+                        items = items,
                         key = { it.id },
                         contentType = { "chat_row" },
-                    ) { chat ->
-                        val isActive = chat.id == activeChatId
-                        val isStreaming = chat.id in streamingChatIds
-                        val snippet = remember(chat, q) {
-                            if (q.isEmpty() || chat.title.lowercase().contains(q)) null
-                            else findSearchSnippet(chat, q)
-                        }
+                    ) { item ->
                         SidebarChatRow(
-                            chat = chat,
-                            isActive = isActive,
-                            isStreaming = isStreaming,
-                            snippet = snippet,
+                            item = item,
+                            isActive = item.id == activeChatId,
+                            isStreaming = item.id in streamingChatIds,
                             onSelect = {
-                                onSelectChat(chat.id)
+                                onSelectChat(item.id)
                                 onCollapse()
                             },
-                            onPin = { onPinChat(chat.id) },
-                            onRename = { renameTarget = chat },
-                            onDelete = { deleteTarget = chat },
+                            onPin = { onPinChat(item.id) },
+                            onRename = { renameTarget = item },
+                            onDelete = { deleteTarget = item },
                         )
                     }
-                    item { Spacer(Modifier.height(12.dp)) }
+                    item(key = "sidebar_bottom_spacer", contentType = "spacer") {
+                        Spacer(Modifier.height(12.dp))
+                    }
                 }
             }
         }
@@ -440,10 +427,9 @@ private fun SidebarNavItem(
 
 @Composable
 private fun SidebarChatRow(
-    chat: Chat,
+    item: SidebarChatItem,
     isActive: Boolean,
     isStreaming: Boolean,
-    snippet: String?,
     onSelect: () -> Unit,
     onPin: () -> Unit,
     onRename: () -> Unit,
@@ -462,16 +448,16 @@ private fun SidebarChatRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = chat.title,
+                text = item.title,
                 color = if (isActive) colors.text else colors.textMuted,
                 fontFamily = InterFontFamily,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (snippet != null) {
+            if (item.snippet != null) {
                 Text(
-                    text = snippet,
+                    text = item.snippet,
                     color = colors.textFaint.copy(alpha = 0.85f),
                     fontFamily = InterFontFamily,
                     fontSize = 11.sp,
@@ -482,27 +468,13 @@ private fun SidebarChatRow(
         }
 
         if (isStreaming) {
-            val inf = rememberInfiniteTransition(label = "streamDot")
-            val dotAlpha by inf.animateFloat(
-                initialValue = 0.4f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-                label = "dotAlpha",
-            )
-            Box(
-                modifier = Modifier
-                    .padding(end = 2.dp)
-                    .size(7.dp)
-                    .graphicsLayer { alpha = dotAlpha }
-                    .clip(CircleShape)
-                    .background(colors.accent),
-            )
+            StreamingDotIndicator(color = colors.accent)
         }
 
         SmallRowAction(
             icon = OmniIcons.Pin,
-            contentDescription = if (chat.pinnedAt != null) "Unpin" else "Pin",
-            tint = if (chat.pinnedAt != null) colors.accent else colors.textFaint,
+            contentDescription = if (item.isPinned) "Unpin" else "Pin",
+            tint = if (item.isPinned) colors.accent else colors.textFaint,
             onClick = onPin,
         )
         SmallRowAction(
@@ -518,6 +490,25 @@ private fun SidebarChatRow(
             onClick = onDelete,
         )
     }
+}
+
+@Composable
+private fun StreamingDotIndicator(color: Color) {
+    val inf = rememberInfiniteTransition(label = "streamDot")
+    val dotAlpha = inf.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "dotAlpha",
+    )
+    Box(
+        modifier = Modifier
+            .padding(end = 2.dp)
+            .size(7.dp)
+            .graphicsLayer { alpha = dotAlpha.value }
+            .clip(CircleShape)
+            .background(color),
+    )
 }
 
 @Composable
@@ -569,19 +560,4 @@ fun OmniIconButton(
             modifier = Modifier.size(16.dp),
         )
     }
-}
-
-private val SNIPPET_WHITESPACE_RE = Regex("\\s+")
-
-private fun findSearchSnippet(chat: Chat, q: String): String? {
-    for (m in chat.messages) {
-        val idx = m.content.lowercase().indexOf(q)
-        if (idx != -1) {
-            val start = (idx - 20).coerceAtLeast(0)
-            val end = (idx + q.length + 30).coerceAtMost(m.content.length)
-            val body = m.content.substring(start, end).replace(SNIPPET_WHITESPACE_RE, " ")
-            return (if (start > 0) "..." else "") + body + (if (end < m.content.length) "..." else "")
-        }
-    }
-    return null
 }

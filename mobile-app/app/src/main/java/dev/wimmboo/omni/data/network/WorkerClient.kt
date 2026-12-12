@@ -1,5 +1,6 @@
 package dev.wimmboo.omni.data.network
 
+import dev.wimmboo.omni.data.model.OmniJson
 import dev.wimmboo.omni.data.model.OmniSettings
 import dev.wimmboo.omni.data.model.ToolCallRecord
 import io.ktor.client.HttpClient
@@ -21,14 +22,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.concurrent.TimeUnit
@@ -41,21 +40,23 @@ data class SandboxSession(
 )
 
 class WorkerClient {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
+    private val json = OmniJson.Lenient
 
-    private val client = HttpClient(OkHttp) {
-        engine {
-            config {
-                connectTimeout(30, TimeUnit.SECONDS)
-                readTimeout(0, TimeUnit.SECONDS) // streaming connections stay open
-                writeTimeout(60, TimeUnit.SECONDS)
-                retryOnConnectionFailure(true)
+    private val clientLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        HttpClient(OkHttp) {
+            engine {
+                config {
+                    connectTimeout(30, TimeUnit.SECONDS)
+                    readTimeout(0, TimeUnit.SECONDS) // streaming connections stay open
+                    writeTimeout(60, TimeUnit.SECONDS)
+                    retryOnConnectionFailure(true)
+                }
             }
         }
     }
+
+    private val client: HttpClient
+        get() = clientLazy.value
 
     private fun normalizedEndpoint(settings: OmniSettings): String =
         settings.apiEndpoint.trim().trimEnd('/')
@@ -296,7 +297,9 @@ class WorkerClient {
         extractErrorFromObj(parseObj(raw))
 
     fun close() {
-        client.close()
+        if (clientLazy.isInitialized()) {
+            clientLazy.value.close()
+        }
     }
 }
 

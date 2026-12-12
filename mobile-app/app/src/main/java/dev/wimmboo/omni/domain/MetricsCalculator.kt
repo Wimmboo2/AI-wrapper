@@ -1,5 +1,6 @@
 package dev.wimmboo.omni.domain
 
+import androidx.compose.runtime.Immutable
 import dev.wimmboo.omni.data.model.Chat
 import dev.wimmboo.omni.data.model.ChatMessage
 import dev.wimmboo.omni.data.model.MessageMetrics
@@ -38,6 +39,7 @@ data class TurnRecord(
     var server: ServerTimingData? = null,
 )
 
+@Immutable
 data class MetricPhases(
     val total: Double,
     val wait: Double,
@@ -46,9 +48,13 @@ data class MetricPhases(
     val gen: Double,
 )
 
+@Immutable
 data class SpeedTier(val max: Double, val tone: Int, val word: String)
+
+@Immutable
 data class ContextTier(val max: Double, val tone: String, val barTone: String, val word: String)
 
+@Immutable
 data class ChatTokenTotals(
     val input: Long,
     val output: Long,
@@ -63,6 +69,10 @@ object MetricsCalculator {
     const val DASH = "\u2014"
     const val MIN_RATE_WINDOW_MS = 50.0
     const val MIN_PREFILL_WINDOW_MS = 20.0
+
+    private val integerFormatter = object : ThreadLocal<NumberFormat>() {
+        override fun initialValue(): NumberFormat = NumberFormat.getIntegerInstance(Locale.US)
+    }
 
     val SPEED_TIERS = listOf(
         SpeedTier(8.0, 1, "crawling"),
@@ -91,7 +101,7 @@ object MetricsCalculator {
     fun pickContextTier(pct: Double): ContextTier =
         CONTEXT_TIERS.firstOrNull { pct < it.max } ?: CONTEXT_TIERS.last()
 
-    fun fmtInt(n: Long): String = NumberFormat.getIntegerInstance(Locale.US).format(n)
+    fun fmtInt(n: Long): String = integerFormatter.get()!!.format(n)
 
     fun formatMs(ms: Double?): String {
         if (ms == null || ms.isNaN() || ms.isInfinite()) return DASH

@@ -129,6 +129,7 @@ val OmniIncognitoPalette = OmniDarkPalette.copy(
 )
 
 object ModeBadgeColors {
+    @Immutable
     data class Style(val bg: Color, val fg: Color, val border: Color)
 
     val purple = Style(Color(0x2EA855F7), Color(0xFFD8B4FE), Color(0x59A855F7))

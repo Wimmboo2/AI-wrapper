@@ -158,6 +158,7 @@ private val EMPTY_TOKEN_TOTALS = ChatTokenTotals(
 class OmniViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         private val SLASH_SEARCH_RE = Regex("^/search\\b\\s*([\\s\\S]*)$", RegexOption.IGNORE_CASE)
+        private val SLASH_AGENT_RE = Regex("^/agent\\b\\s*([\\s\\S]*)$", RegexOption.IGNORE_CASE)
         private val WHITESPACE_RE = Regex("\\s+")
         private const val STREAM_UI_FRAME_MS = 32.0
         private const val MAX_CACHED_CHATS = 16
@@ -558,7 +559,17 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         return m.groupValues[1].replace(WHITESPACE_RE, " ").trim()
     }
 
+    fun agentCommandQuery(text: String): String? {
+        val m = SLASH_AGENT_RE.find(text) ?: return null
+        return m.groupValues[1].replace(WHITESPACE_RE, " ").trim()
+    }
+
     fun applySlashTemplate(item: PromptTemplate) {
+        if (item.key.equals("agent", ignoreCase = true)) {
+            _composerState.update { it.copy(text = "") }
+            toggleAgentMode()
+            return
+        }
         if (item.key == "search") {
             val q = searchCommandQuery(_composerState.value.text)
             if (!q.isNullOrEmpty()) {
@@ -948,6 +959,21 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
                 opts = opts.copy(searchMode = "on")
             }
         }
+        var enableAgentOnSend = false
+        val slashAgent = agentCommandQuery(text)
+        if (slashAgent != null) {
+            if (slashAgent.isEmpty() && pending.isEmpty() && !opts.skipUserPush) {
+                _composerState.update { it.copy(text = "") }
+                toggleAgentMode()
+                return
+            }
+            if (!_settings.value.agentAvailable()) {
+                toggleAgentMode()
+                return
+            }
+            text = slashAgent
+            enableAgentOnSend = true
+        }
         if (!opts.skipUserPush && text.isEmpty() && pending.isEmpty()) return
 
         val settings = _settings.value
@@ -970,6 +996,9 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         var chat = activeBefore ?: createChat(asIncognito = _incognito.value)
+        if (enableAgentOnSend && !chat.agentMode) {
+            chat = chat.copy(agentMode = true)
+        }
         val currentWebSearch = cs.webSearch
         val currentCodeMode = cs.codeMode
         val currentTemplate = cs.activeTemplate

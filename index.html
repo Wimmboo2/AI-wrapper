@@ -1523,6 +1523,9 @@
       border: 1px solid rgba(244, 114, 182, 0.35);
     }
 
+    /* Desktop keeps #agentModeBtn in the footer; only mobile shows the /agent badge. */
+    .active-mode-badge.agent-mode-tag { display: none; }
+
     .active-mode-badge svg {
       width: 13px;
       height: 13px;
@@ -1997,6 +2000,8 @@
     .web-search-pill-label { white-space: nowrap; line-height: 1; }
 
     /* Composer effort selector */
+    .composer-effort-wrap { flex-shrink: 0; }
+
     .composer-effort-trigger {
       display: inline-flex;
       align-items: center;
@@ -2011,6 +2016,8 @@
       font-size: 11.5px;
       font-weight: 500;
       cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
       transition: border-color 0.12s, background 0.12s, color 0.12s;
     }
     .composer-effort-trigger:hover {
@@ -3168,11 +3175,15 @@
         opacity: 1;
       }
 
-      /* Composer mobile fixes */
+      /* Composer mobile fixes: move agent mode to /agent so effort selector never wraps or clips */
+      #agentModeBtn { display: none; }
+      .active-mode-badge.agent-mode-tag { display: inline-flex; }
       .composer-area { padding: 0 10px 10px; }
       .composer { padding: 12px 12px 10px; }
       .composer-footer { gap: 4px; }
-      .composer-left { gap: 4px; }
+      .composer-left { gap: 4px; flex: 1; min-width: 0; }
+      .composer-right { flex-shrink: 0; }
+      .composer-icon-btn { flex-shrink: 0; }
 
       /* Web search pill: icon only on mobile */
       .web-search-pill-label { display: none; }
@@ -3184,15 +3195,19 @@
         border-radius: 50%;
       }
 
-      /* Model picker: tighter trigger with truncation */
+      /* Model picker: shrinks first on narrow screens so effort pill keeps full width */
+      .model-picker-wrap { min-width: 0; flex: 0 1 auto; }
       .model-picker-trigger {
-        max-width: 130px;
-        padding: 0 5px 0 8px;
+        max-width: 155px;
+        width: 100%;
+        min-width: 0;
+        padding: 0 6px 0 9px;
         height: 26px;
         font-size: 11.5px;
       }
-      .model-picker-trigger-label { max-width: 95px; }
-      .composer-effort-trigger { height: 26px; font-size: 11px; padding: 0 8px; }
+      .model-picker-trigger-label { max-width: 100%; min-width: 0; }
+      .composer-effort-wrap { flex-shrink: 0; }
+      .composer-effort-trigger { height: 26px; font-size: 11px; padding: 0 8px; white-space: nowrap; flex-shrink: 0; }
     }
 
     .model-picker-backdrop {
@@ -4154,6 +4169,7 @@
         download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
         play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>',
         code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+        terminal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
         wrap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><polyline points="16 16 14 18 16 20"/><path d="M3 18h7"/></svg>',
         externalLink: '<svg class="citation-chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
         chevronDown: '<svg class="sources-trigger-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
@@ -4966,6 +4982,7 @@
         }
         saveSettings();
         updateModelPickerLabel(val);
+        syncAgentButton();
         var list = $('modelPickerList');
         if (list) {
           var items = list.querySelectorAll('.model-picker-item');
@@ -7658,6 +7675,27 @@
             opts.searchMode = 'on';
           }
         }
+        var enableAgentOnSend = false;
+        if (isMobileComposer()) {
+          var slashAgent = agentCommandQuery(text);
+          if (slashAgent != null) {
+            if (!slashAgent && !pendingFiles.length && !opts.skipUserPush) {
+              composerInput.value = '';
+              var agentMenu = $('slashMenu');
+              if (agentMenu) agentMenu.classList.remove('visible');
+              autoResize();
+              updateSendBtn();
+              toggleAgentMode();
+              return;
+            }
+            if (!agentAvailable()) {
+              toggleAgentMode();
+              return;
+            }
+            text = slashAgent;
+            enableAgentOnSend = true;
+          }
+        }
         if (!opts.skipUserPush && !text && !pendingFiles.length) return;
 
         if (!settings.apiEndpoint) { showToast('Set your API endpoint in Settings first'); return; }
@@ -7666,6 +7704,10 @@
 
         var chat = getActiveChat();
         if (!chat) { chat = createChat({ asIncognito: incognito }); }
+        if (enableAgentOnSend && !chat._agentMode) {
+          chat._agentMode = true;
+          syncAgentButton();
+        }
         touchChat(chat);
 
         var payload = null;
@@ -8945,6 +8987,7 @@
           : (!settings.apiEndpoint ? 'Agent mode — set your API endpoint in settings first'
             : (unsupported ? 'Agent mode — this model does not support tool calling'
               : (on ? 'Agent mode: on — the model can run code in a sandbox' : 'Agent mode — let the model run code in a sandbox')));
+        renderComposerActiveTags();
       }
 
       function toggleAgentMode() {
@@ -9123,8 +9166,44 @@
       var slashSelectedIndex = 0;
       var currentSlashMatches = [];
 
+      function isMobileComposer() {
+        return !!(window.matchMedia && window.matchMedia('(max-width: 768px)').matches);
+      }
+
       function getPromptTemplates() {
         return (settings.promptTemplates && settings.promptTemplates.length) ? settings.promptTemplates : DEFAULT_TEMPLATES;
+      }
+
+      function getSlashTemplates() {
+        var templates = getPromptTemplates().slice();
+        if (!isMobileComposer()) return templates;
+        for (var i = 0; i < templates.length; i++) {
+          if (templates[i] && String(templates[i].key || '').toLowerCase() === 'agent') return templates;
+        }
+        var chat = getActiveChat();
+        var cfg = getActiveModelConfig();
+        var provLabel = (SANDBOX_PROVIDERS[activeSandboxProvider()] || SANDBOX_PROVIDERS.e2b).label;
+        var hint = (chat && chat._agentMode && agentAvailable())
+          ? 'Turn off sandbox agent'
+          : (agentAvailable()
+              ? 'Run code in a sandbox'
+              : (!sandboxKey()
+                  ? ('Add ' + provLabel + ' key in Settings')
+                  : (!settings.apiEndpoint
+                      ? 'Set API endpoint in Settings'
+                      : (cfg && cfg.tools === false ? 'Model lacks tool calling' : 'Run code in a sandbox'))));
+        var insertAt = 0;
+        for (var j = 0; j < templates.length; j++) {
+          if (templates[j] && templates[j].key === 'code') { insertAt = j + 1; break; }
+        }
+        templates.splice(insertAt, 0, {
+          key: 'agent',
+          label: 'Agent mode',
+          color: 'emerald',
+          hint: hint,
+          enableAgentMode: true,
+        });
+        return templates;
       }
 
       function updateSlashMenu() {
@@ -9133,7 +9212,7 @@
         if (!menu) return;
         if (val.startsWith('/')) {
           var query = val.slice(1).toLowerCase();
-          var templates = getPromptTemplates();
+          var templates = getSlashTemplates();
           currentSlashMatches = templates.filter(function(t) {
             return t.key.toLowerCase().indexOf(query) !== -1 || t.label.toLowerCase().indexOf(query) !== -1;
           });
@@ -9169,6 +9248,19 @@
         var container = $('composerActiveTags');
         if (!container) return;
         container.innerHTML = '';
+        if (isMobileComposer()) {
+          var activeChat = getActiveChat();
+          if (activeChat && activeChat._agentMode && agentAvailable()) {
+            var agentTag = document.createElement('div');
+            agentTag.className = 'active-mode-badge emerald-mode agent-mode-tag';
+            agentTag.innerHTML = ICONS.terminal + ' <span>Agent mode</span> <span class="active-mode-remove" title="Disable agent mode">\u00d7</span>';
+            agentTag.querySelector('.active-mode-remove').addEventListener('click', function(e) {
+              e.stopPropagation();
+              toggleAgentMode();
+            });
+            container.appendChild(agentTag);
+          }
+        }
         if (codeMode) {
           var tag = document.createElement('div');
           tag.className = 'active-mode-badge purple-mode';
@@ -9214,7 +9306,23 @@
         return m[1].replace(/\s+/g, ' ').trim();
       }
 
+      function agentCommandQuery(text) {
+        var m = String(text || '').match(/^\/agent\b\s*([\s\S]*)$/i);
+        if (!m) return null;
+        return m[1].replace(/\s+/g, ' ').trim();
+      }
+
       function applySlashTemplate(item) {
+        if (item.enableAgentMode || item.key === 'agent') {
+          var agentMenu = $('slashMenu');
+          if (agentMenu) agentMenu.classList.remove('visible');
+          composerInput.value = '';
+          toggleAgentMode();
+          autoResize();
+          updateSendBtn();
+          composerInput.focus();
+          return;
+        }
         if (item.key === 'search') {
           var q = searchCommandQuery(composerInput.value);
           var searchMenu = $('slashMenu');
@@ -9468,6 +9576,15 @@
       });
 
       $('agentModeBtn').addEventListener('click', toggleAgentMode);
+      var mobileComposerMQ = window.matchMedia ? window.matchMedia('(max-width: 768px)') : null;
+      if (mobileComposerMQ) {
+        var onComposerViewportChange = function() {
+          renderComposerActiveTags();
+          updateSlashMenu();
+        };
+        if (mobileComposerMQ.addEventListener) mobileComposerMQ.addEventListener('change', onComposerViewportChange);
+        else if (mobileComposerMQ.addListener) mobileComposerMQ.addListener(onComposerViewportChange);
+      }
 
       // pagehide, not beforeunload: the latter is unreliable on mobile, and an
       // unreaped sandbox keeps billing until its own timeout expires.

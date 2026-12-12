@@ -1,10 +1,10 @@
 # Omni Mobile (Android)
 
-Native Kotlin + Jetpack Compose Android client for Omni (`dev.wimmboo.omni`, version `1.1`), built for 1:1 visual, UX, and protocol parity with the Omni web app while omitting Read Aloud / TTS.
+Native Kotlin + Jetpack Compose Android client for Omni (`dev.wimmboo.omni`, version `1.2`), built for 1:1 visual, UX, and protocol parity with the Omni web app while omitting Read Aloud / TTS.
 
 ## Architecture
 
-- **UI**: 100% Jetpack Compose with custom dark & incognito color palettes ported directly from `index.html`, bundled `Inter`, `Instrument Serif`, and `JetBrains Mono` fonts, adaptive launcher icon from `icon.svg`, native Markdown + Prism Tomorrow syntax highlighting, collapsible reasoning & agent tool-call trace cards, phone bottom sheets for model/effort/metrics, and a sandboxed `WebView` strictly for the Live Code Preview modal.
+- **UI**: 100% Jetpack Compose with layered near-black (OLED-inspired) dark & incognito color palettes ported 1:1 from `index.html`, bundled `Inter`, `Instrument Serif`, and `JetBrains Mono` fonts, adaptive launcher icon from `icon.svg`, native Markdown + Prism Tomorrow syntax highlighting, collapsible reasoning & agent tool-call trace cards, phone bottom sheets for model/effort/metrics, and a sandboxed `WebView` strictly for the Live Code Preview modal.
 - **Networking**: Ktor Client (`OkHttp` engine) + `kotlinx.serialization` streaming NDJSON/SSE over Kotlin `Flow` through your self-hosted Cloudflare Worker (`API Endpoint` in Settings, blank by default matching the BYOK web app). Supports optional `App Origin` for Workers locked with `ALLOWED_ORIGINS` and `X-Omni-Proxy-Key` for Workers locked with `OMNI_PROXY_KEY`.
 - **Storage & Security**:
   - Conversations persist in Room (`omni_chats.db`); incognito conversations stay strictly in memory and never touch disk.

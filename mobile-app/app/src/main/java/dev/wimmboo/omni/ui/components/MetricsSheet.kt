@@ -161,7 +161,7 @@ fun MetricsBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.bgElevated,
-        scrimColor = Color(0x80000000),
+        scrimColor = SHEET_SCRIM,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = null,
     ) {

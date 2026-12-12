@@ -13,6 +13,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -112,13 +113,14 @@ fun MessageRow(
                 .padding(top = 2.dp)
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(if (isUser) colors.bgElevated else Color.Transparent),
+                .background(if (isUser) colors.bgControl else Color.Transparent)
+                .border(1.dp, if (isUser) colors.border else Color.Transparent, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = if (isUser) OmniIcons.User else OmniIcons.Spark,
                 contentDescription = null,
-                tint = if (isUser) colors.textMuted else colors.accent,
+                tint = if (isUser) colors.textSecondary else colors.accent,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -226,6 +228,7 @@ private fun UserMessageContent(msg: ChatMessage) {
         modifier = Modifier
             .clip(USER_BUBBLE_SHAPE)
             .background(colors.bgUserBubble)
+            .border(1.dp, colors.border, USER_BUBBLE_SHAPE)
             .padding(horizontal = 15.dp, vertical = 11.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -393,6 +396,7 @@ private fun AssistantMessageActions(
                 onDismissRequest = { regenMenuOpen = false },
                 containerColor = colors.bgElevated,
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, colors.borderStrong),
             ) {
                 RegenDropdownRow(
                     icon = OmniIcons.Retry,
@@ -683,7 +687,7 @@ private fun ToolCallCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.bgElevated)
+            .background(colors.bgModal)
             .border(1.dp, borderColor, RoundedCornerShape(12.dp)),
     ) {
         Row(
@@ -813,7 +817,7 @@ private fun SourcesFooter(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x12FFFFFF))
+                    .background(colors.bgControl)
                     .padding(horizontal = 5.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center,
             ) {

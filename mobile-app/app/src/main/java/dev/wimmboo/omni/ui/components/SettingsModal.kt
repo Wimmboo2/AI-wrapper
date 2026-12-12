@@ -113,7 +113,7 @@ fun SettingsModal(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0x8C000000))
+                .background(Color(0xB8000000))
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
@@ -126,7 +126,7 @@ fun SettingsModal(
                     .fillMaxHeight(0.95f)
                     .clip(RoundedCornerShape(20.dp))
                     .background(colors.bgModal)
-                    .border(1.dp, colors.border, RoundedCornerShape(20.dp)),
+                    .border(1.dp, colors.borderSoft, RoundedCornerShape(20.dp)),
             ) {
                 // Header
                 Row(
@@ -151,6 +151,7 @@ fun SettingsModal(
                         onClick = { onCloseAndSave(draft) },
                     )
                 }
+                HorizontalDivider(color = colors.border, thickness = 1.dp)
 
                 // Scrollable body
                 Column(
@@ -158,7 +159,7 @@ fun SettingsModal(
                         .weight(1f)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     // 1. API Endpoint
@@ -175,7 +176,7 @@ fun SettingsModal(
                         if (providerCfg != null && providerCfg.defaultEndpoint.isNotEmpty()) {
                             Text(
                                 text = "${providerCfg.name} API: ${providerCfg.defaultEndpoint}",
-                                color = colors.textFaint,
+                                color = colors.textMuted,
                                 fontFamily = InterFontFamily,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(top = 5.dp, start = 2.dp),
@@ -219,7 +220,7 @@ fun SettingsModal(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(colors.bgInputField)
+                                .background(colors.bgControl)
                                 .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
                                 .clickable { showProviderPicker = true }
                                 .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -235,7 +236,7 @@ fun SettingsModal(
                             Icon(
                                 imageVector = OmniIcons.ChevronDown,
                                 contentDescription = null,
-                                tint = colors.textFaint,
+                                tint = colors.textMuted,
                                 modifier = Modifier.size(15.dp),
                             )
                         }
@@ -285,7 +286,7 @@ fun SettingsModal(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0x08FFFFFF))
+                                            .background(colors.bgInputField)
                                             .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
                                             .padding(horizontal = 8.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -338,7 +339,7 @@ fun SettingsModal(
                                             Icon(
                                                 imageVector = OmniIcons.Close,
                                                 contentDescription = "Remove model",
-                                                tint = colors.textFaint,
+                                                tint = colors.textMuted,
                                                 modifier = Modifier.size(14.dp),
                                             )
                                         }
@@ -348,7 +349,8 @@ fun SettingsModal(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .border(1.dp, colors.borderSoft, RoundedCornerShape(8.dp))
+                                        .background(colors.bgControl)
+                                        .border(1.dp, colors.borderStrong, RoundedCornerShape(8.dp))
                                         .clickable {
                                             draft = draft.copy(
                                                 customModels = draft.customModels + CustomModel(id = "", name = "", ctx = 8192),
@@ -361,12 +363,12 @@ fun SettingsModal(
                                     Icon(
                                         imageVector = OmniIcons.Plus,
                                         contentDescription = null,
-                                        tint = colors.textFaint,
+                                        tint = colors.textSecondary,
                                         modifier = Modifier.size(13.dp),
                                     )
                                     Text(
                                         text = "Add model",
-                                        color = colors.textFaint,
+                                        color = colors.textSecondary,
                                         fontFamily = InterFontFamily,
                                         fontSize = 12.sp,
                                     )
@@ -480,7 +482,7 @@ fun SettingsModal(
                             )
                             Text(
                                 text = "Show intermediate reasoning when available.",
-                                color = colors.textFaint,
+                                color = colors.textMuted,
                                 fontFamily = InterFontFamily,
                                 fontSize = 12.sp,
                             )
@@ -498,7 +500,7 @@ fun SettingsModal(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0x08FFFFFF))
+                                    .background(colors.bgControl)
                                     .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
                                     .clickable { showEffortSheet = true }
                                     .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -552,7 +554,7 @@ fun SettingsModal(
                             } else {
                                 "No key saved. Web search stays off until you add one."
                             },
-                            color = colors.textFaint,
+                            color = colors.textMuted,
                             fontFamily = InterFontFamily,
                             fontSize = 11.5.sp,
                             modifier = Modifier.padding(top = 6.dp),
@@ -618,6 +620,7 @@ fun SettingsModal(
                     ModalButton(
                         label = "Reset",
                         primary = false,
+                        danger = true,
                         onClick = { draft = onReset() },
                     )
                     Spacer(Modifier.width(8.dp))
@@ -718,7 +721,7 @@ private fun ProviderPickerBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.bgElevated,
-        scrimColor = Color(0x80000000),
+        scrimColor = SHEET_SCRIM,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = null,
     ) {
@@ -740,6 +743,7 @@ private fun ProviderPickerBottomSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (selected) colors.accentSoft else Color.Transparent)
+                        .border(1.dp, if (selected) colors.accentBorder else Color.Transparent, RoundedCornerShape(8.dp))
                         .clickable { onSelect(key) }
                         .padding(horizontal = 12.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -785,7 +789,7 @@ private fun SettingGroup(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = description,
-                color = colors.textFaint,
+                color = colors.textMuted,
                 fontFamily = InterFontFamily,
                 fontSize = 12.sp,
                 lineHeight = 17.5.sp,
@@ -836,7 +840,7 @@ private fun SettingSliderGroup(
         Spacer(Modifier.height(4.dp))
         Text(
             text = description,
-            color = colors.textFaint,
+            color = colors.textMuted,
             fontFamily = InterFontFamily,
             fontSize = 12.sp,
             lineHeight = 17.5.sp,
@@ -848,7 +852,7 @@ private fun SettingSliderGroup(
             colors = SliderDefaults.colors(
                 thumbColor = colors.accent,
                 activeTrackColor = colors.accent,
-                inactiveTrackColor = Color(0x14FFFFFF),
+                inactiveTrackColor = Color(0x24FFFFFF),
             ),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -947,7 +951,7 @@ private fun SettingSecretField(
         OmniIconButton(
             icon = if (visible) OmniIcons.EyeOff else OmniIcons.Eye,
             contentDescription = if (visible) "Hide key" else "Show key",
-            tint = colors.textFaint,
+            tint = colors.textMuted,
             onClick = onToggleVisible,
         )
     }
@@ -999,7 +1003,8 @@ private fun OmniSegmentedControl(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(colors.bgChip)
+            .background(colors.bgInputField)
+            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -1009,6 +1014,7 @@ private fun OmniSegmentedControl(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (active) colors.bgActive else Color.Transparent)
+                    .border(1.dp, if (active) colors.borderSoft else Color.Transparent, RoundedCornerShape(8.dp))
                     .clickable { onSelect(id) }
                     .padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
@@ -1029,22 +1035,38 @@ private fun ModalButton(
     label: String,
     primary: Boolean,
     onClick: () -> Unit,
+    danger: Boolean = false,
 ) {
     val colors = OmniTheme.colors
+    // Primary = solid light pill, danger = tinted red (web #resetSettingsBtn),
+    // secondary = raised control surface with a hairline border.
+    val bg = when {
+        primary -> colors.sendReadyBg
+        danger -> colors.dangerSoft
+        else -> colors.bgControl
+    }
+    val fg = when {
+        primary -> colors.sendReadyFg
+        danger -> colors.danger
+        else -> colors.text
+    }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (primary) colors.sendReadyBg else Color(0x0FFFFFFF))
+            .background(bg)
             .then(
-                if (!primary) Modifier.border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
-                else Modifier
+                when {
+                    primary -> Modifier
+                    danger -> Modifier.border(1.dp, colors.dangerBorder, RoundedCornerShape(10.dp))
+                    else -> Modifier.border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
+                }
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(
             text = label,
-            color = if (primary) colors.sendReadyFg else colors.textSecondary,
+            color = fg,
             fontFamily = InterFontFamily,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,

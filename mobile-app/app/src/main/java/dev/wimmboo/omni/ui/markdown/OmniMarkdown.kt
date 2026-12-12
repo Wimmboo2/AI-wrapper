@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -894,13 +896,22 @@ private fun CodeBlockView(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(colors.bgCodeBlock)
-            .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
+            .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp)),
     ) {
-        // Header matching .code-block-header
+        // Header matching .code-block-header (surface + hairline bottom border)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.bgCodeHeader)
+                .drawBehind {
+                    val stroke = 1.dp.toPx()
+                    drawLine(
+                        color = colors.border,
+                        start = Offset(0f, size.height - stroke / 2),
+                        end = Offset(size.width, size.height - stroke / 2),
+                        strokeWidth = stroke,
+                    )
+                }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,

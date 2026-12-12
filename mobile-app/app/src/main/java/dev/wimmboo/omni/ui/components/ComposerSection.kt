@@ -224,7 +224,7 @@ fun ComposerCard(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
                 .background(colors.bgComposer)
-                .border(1.dp, colors.border, RoundedCornerShape(22.dp))
+                .border(1.dp, colors.borderSoft, RoundedCornerShape(22.dp))
                 .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
         ) {
             // Editing message banner
@@ -235,7 +235,7 @@ fun ComposerCard(
                         .padding(bottom = 8.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(colors.accentSoft)
-                        .border(1.dp, colors.accentSoft, RoundedCornerShape(10.dp))
+                        .border(1.dp, colors.accentBorder, RoundedCornerShape(10.dp))
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -364,7 +364,7 @@ fun ComposerCard(
                     ComposerSmallIconBtn(
                         icon = OmniIcons.Plus,
                         contentDescription = "Attach file",
-                        tint = colors.textFaint,
+                        tint = colors.textSecondary,
                         onClick = onAttachClick,
                     )
 
@@ -372,8 +372,9 @@ fun ComposerCard(
                     ComposerSmallIconBtn(
                         icon = OmniIcons.Terminal,
                         contentDescription = "Toggle agent mode",
-                        tint = if (agentModeOn && agentAvailable) colors.agentActive else colors.textFaint,
-                        background = if (agentModeOn && agentAvailable) colors.agentActiveSoft else Color.Transparent,
+                        tint = if (agentModeOn && agentAvailable) colors.agentActive else colors.textSecondary,
+                        background = if (agentModeOn && agentAvailable) colors.agentActiveSoft else COMPOSER_ICON_BTN_BG,
+                        borderColor = if (agentModeOn && agentAvailable) AGENT_ACTIVE_BORDER else colors.border,
                         alpha = if (agentAvailable) 1f else 0.4f,
                         onClick = onToggleAgent,
                     )
@@ -384,7 +385,7 @@ fun ComposerCard(
                             .height(28.dp)
                             .widthIn(max = 148.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0x0DFFFFFF))
+                            .background(colors.bgControl)
                             .border(1.dp, colors.borderSoft, RoundedCornerShape(16.dp))
                             .clickable { modelSheetOpen = true }
                             .padding(start = 9.dp, end = 6.dp),
@@ -393,7 +394,7 @@ fun ComposerCard(
                     ) {
                         Text(
                             text = activeModelName,
-                            color = colors.textSecondary,
+                            color = colors.text,
                             fontFamily = InterFontFamily,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -404,7 +405,7 @@ fun ComposerCard(
                         Icon(
                             imageVector = OmniIcons.ChevronDown,
                             contentDescription = "Switch model",
-                            tint = colors.textFaint,
+                            tint = colors.textMuted,
                             modifier = Modifier.size(11.dp),
                         )
                     }
@@ -413,12 +414,12 @@ fun ComposerCard(
                     if (!effortTiers.isNullOrEmpty()) {
                         Row(
                             modifier = Modifier
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.bgChip)
-                                .border(1.dp, colors.borderSoft, RoundedCornerShape(8.dp))
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.bgControl)
+                                .border(1.dp, colors.borderSoft, RoundedCornerShape(16.dp))
                                 .clickable { effortSheetOpen = true }
-                                .padding(horizontal = 7.dp),
+                                .padding(start = 9.dp, end = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
@@ -455,12 +456,12 @@ fun ComposerCard(
                     // Send / Stop circular button
                     val sendEnabled = isStreaming || hasPayload
                     val btnBg = when {
-                        isStreaming -> colors.bgElevated
+                        isStreaming -> colors.bgActive
                         hasPayload -> colors.sendReadyBg
                         else -> colors.sendIdleBg
                     }
                     val btnFg = when {
-                        isStreaming -> colors.textSecondary
+                        isStreaming -> colors.text
                         hasPayload -> colors.sendReadyFg
                         else -> colors.textMuted
                     }
@@ -470,10 +471,14 @@ fun ComposerCard(
                             .clip(CircleShape)
                             .background(btnBg)
                             .then(
-                                if (isStreaming) Modifier.border(1.dp, colors.borderSoft, CircleShape)
-                                else Modifier
+                                when {
+                                    isStreaming -> Modifier.border(1.dp, colors.borderStrong, CircleShape)
+                                    hasPayload -> Modifier
+                                    else -> Modifier.border(1.dp, colors.borderSoft, CircleShape)
+                                }
                             )
-                            .alpha(if (sendEnabled) 1f else 0.4f)
+                            // Idle send stays visible on the composer (web .send-btn:disabled).
+                            .alpha(if (sendEnabled) 1f else 0.62f)
                             .clickable(enabled = sendEnabled) {
                                 when {
                                     isEditing -> onApplyEdit()
@@ -500,7 +505,7 @@ fun ComposerCard(
                         .fillMaxWidth()
                         .padding(top = 10.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x40000000))
+                        .background(colors.bgInputField)
                         .border(1.dp, colors.borderSoft, RoundedCornerShape(14.dp))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -658,8 +663,9 @@ private fun VoiceMicButton(
     ComposerSmallIconBtn(
         icon = OmniIcons.Mic,
         contentDescription = "Voice dictation",
-        tint = if (isRecordingVoice) colors.danger else colors.textFaint,
-        background = if (isRecordingVoice) colors.dangerSoft else Color.Transparent,
+        tint = if (isRecordingVoice) colors.danger else colors.textSecondary,
+        background = if (isRecordingVoice) colors.dangerSoft else COMPOSER_ICON_BTN_BG,
+        borderColor = if (isRecordingVoice) colors.dangerBorder else colors.border,
         onClick = onClick,
         modifier = scaleModifier,
     )
@@ -675,7 +681,8 @@ private fun PendingFilePill(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x0FFFFFFF))
+            .background(colors.bgControl)
+            .border(1.dp, colors.border, RoundedCornerShape(10.dp))
             .padding(start = 6.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -758,7 +765,8 @@ private fun ComposerSmallIconBtn(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     tint: Color,
-    background: Color = Color.Transparent,
+    background: Color = COMPOSER_ICON_BTN_BG,
+    borderColor: Color = OmniTheme.colors.border,
     alpha: Float = 1f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -766,9 +774,10 @@ private fun ComposerSmallIconBtn(
     Box(
         modifier = modifier
             .size(28.dp)
+            .alpha(alpha)
             .clip(RoundedCornerShape(8.dp))
             .background(background)
-            .alpha(alpha)
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -791,7 +800,7 @@ private fun CompactPillButton(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(9.dp))
-            .background(if (primary) colors.sendReadyBg else Color(0x0FFFFFFF))
+            .background(if (primary) colors.sendReadyBg else colors.bgControl)
             .then(
                 if (!primary) Modifier.border(1.dp, colors.borderSoft, RoundedCornerShape(9.dp))
                 else Modifier
@@ -801,7 +810,7 @@ private fun CompactPillButton(
     ) {
         Text(
             text = label,
-            color = if (primary) colors.sendReadyFg else colors.textSecondary,
+            color = if (primary) colors.sendReadyFg else colors.text,
             fontFamily = InterFontFamily,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
@@ -886,7 +895,7 @@ private fun ModelPickerBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.bgElevated,
-        scrimColor = Color(0x80000000),
+        scrimColor = SHEET_SCRIM,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = null,
     ) {
@@ -900,7 +909,11 @@ private fun ModelPickerBottomSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.bgInputField)
+                    .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 if (query.isEmpty()) {
                     Text(
@@ -935,7 +948,7 @@ private fun ModelPickerBottomSheet(
                     item(key = "header_custom", contentType = "section_header") {
                         Text(
                             text = "CUSTOM",
-                            color = colors.textFaint,
+                            color = colors.textMuted,
                             fontFamily = InterFontFamily,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -971,7 +984,7 @@ private fun ModelPickerBottomSheet(
                     item(key = "header_presets", contentType = "section_header") {
                         Text(
                             text = "${providerName.uppercase()} PRESETS",
-                            color = colors.textFaint,
+                            color = colors.textMuted,
                             fontFamily = InterFontFamily,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1032,6 +1045,7 @@ private fun ModelPickerRow(
             .padding(horizontal = 6.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) colors.accentSoft else Color.Transparent)
+            .border(1.dp, if (selected) colors.accentBorder else Color.Transparent, RoundedCornerShape(10.dp))
             .clickable(onClick = onSelect)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1049,7 +1063,7 @@ private fun ModelPickerRow(
             )
             Text(
                 text = model.id,
-                color = if (selected) colors.accent.copy(alpha = 0.7f) else colors.textFaint,
+                color = if (selected) colors.accent.copy(alpha = 0.7f) else colors.textMuted,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontSize = 11.5.sp,
                 maxLines = 1,
@@ -1068,7 +1082,7 @@ private fun ModelPickerRow(
                     Icon(
                         imageVector = OmniIcons.Edit,
                         contentDescription = "Edit custom model",
-                        tint = colors.textFaint,
+                        tint = colors.textMuted,
                         modifier = Modifier.size(14.dp),
                     )
                 }
@@ -1107,7 +1121,7 @@ fun EffortBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.bgElevated,
-        scrimColor = Color(0x80000000),
+        scrimColor = SHEET_SCRIM,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = null,
     ) {
@@ -1131,7 +1145,8 @@ fun EffortBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) Color(0x0DFFFFFF) else Color.Transparent)
+                        .background(if (isSelected) colors.bgActive else Color.Transparent)
+                        .border(1.dp, if (isSelected) colors.borderSoft else Color.Transparent, RoundedCornerShape(8.dp))
                         .clickable { onSelectTier(tier) }
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1190,7 +1205,7 @@ fun EffortBottomSheet(
                     )
                     Text(
                         text = "Show intermediate reasoning when available.",
-                        color = colors.textFaint,
+                        color = colors.textMuted,
                         fontFamily = InterFontFamily,
                         fontSize = 12.sp,
                     )
@@ -1216,7 +1231,8 @@ fun OmniToggleSwitch(
         modifier = modifier
             .size(width = 42.dp, height = 24.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (checked) colors.accent else Color(0x1AFFFFFF))
+            .background(if (checked) colors.accent else colors.bgControl)
+            .border(1.dp, if (checked) Color.Transparent else colors.borderStrong, RoundedCornerShape(12.dp))
             .clickable { onCheckedChange(!checked) }
             .padding(3.dp),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
@@ -1225,7 +1241,14 @@ fun OmniToggleSwitch(
             modifier = Modifier
                 .size(18.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFDDDDDD)),
+                .background(if (checked) colors.bg else TOGGLE_THUMB_OFF),
         )
     }
 }
+
+// Shared surfaces for the layered near-black theme (web parity: .composer-icon-btn,
+// agent-active border, bottom-sheet backdrop, off-state toggle thumb).
+private val COMPOSER_ICON_BTN_BG = Color(0x0BFFFFFF)
+private val AGENT_ACTIVE_BORDER = Color(0x5734D399)
+internal val SHEET_SCRIM = Color(0xA6000000)
+private val TOGGLE_THUMB_OFF = Color(0xFFD6D3CE)

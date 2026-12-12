@@ -58,8 +58,8 @@ jobs:
         run: |
           VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
-          echo "name=${VERSION_NAME:-1.2}" >> "$GITHUB_OUTPUT"
-          echo "code=${VERSION_CODE:-4}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME:-1.2.1}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE:-5}" >> "$GITHUB_OUTPUT"
 
       - name: Stage and verify debug APK
         env:
@@ -145,13 +145,11 @@ jobs:
 
           ## What's new in ${VERSION}
 
-          Visual refresh bringing the deeper near-black (OLED-inspired) theme from the Omni web app to Android 1:1 — no changes to Room schema, DataStore keys, backup format, or Cloudflare Worker compatibility:
+          Patch release improving composer layout ergonomics on narrow phone screens, building on 1.2's deeper OLED near-black theme overhaul with full Room schema, DataStore, backup, and Cloudflare Worker compatibility:
 
-          - **Deeper Dark Theme:** Replaced the old charcoal palette with a layered near-black system (canvas \`#0C0C0E\` → sidebar → surfaces → elevated controls) across chat, sidebar, composer, bottom sheets, Settings, code preview, code blocks, and toasts. Incognito gets a matching deep indigo-black palette.
-          - **Readable Buttons & Pills:** Suggestion pills, composer \`+\` / mic buttons, model and effort pills, and the send/stop button now have their own raised fill and hairline border, so they stand out on the darker background in every state (idle, active, recording, streaming, disabled).
-          - **Roomier Mobile Composer (/agent Mode):** Moved Agent mode from a standalone composer icon into \`/agent\` slash command mode (with a dismissible active badge) so the reasoning effort selector keeps full room and never gets cut off on narrow phones.
-          - **Clearer Settings:** The Settings modal has a darker backdrop and a bordered panel, plus clearer provider/effort triggers, recessed segmented controls with a bordered active option, bordered toggles, brighter descriptions, and a red-tinted **Reset** button that matches the web app.
-          - **Sidebar & Messages:** Search field and active chat row are now bordered, and the drawer scrim is darker. User bubbles, avatars, tool-call cards, source badges, the regenerate menu, and code-block headers all get hairline separation.
+          - **Roomier Composer & Unclipped Effort Pill:** Removed the standalone \`>_\` agent button from the Android composer footer, weighted the model selector pill so it shrinks first when space is tight, and locked the reasoning effort pill (\`X-High\`, etc.) with \`softWrap = false\` so it never wraps or gets cut off on phones.
+          - **Agent Mode via \`/agent\`:** Moved Agent mode into the slash command menu (\`/agent\` toggle, \`/agent <prompt>\` direct run, plus live Settings/model status hints) paired with a dismissible emerald \`Agent mode\` active badge above the composer.
+          - **Deeper OLED Dark Theme (from 1.2):** Keeps the layered near-black dark and incognito palettes, hairline-bordered buttons/pills/settings controls, red-tinted **Reset** action, and readable contrast throughout.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber

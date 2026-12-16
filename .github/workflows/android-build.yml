@@ -58,8 +58,8 @@ jobs:
         run: |
           VERSION_NAME="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
           VERSION_CODE="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
-          echo "name=${VERSION_NAME:-1.2.1}" >> "$GITHUB_OUTPUT"
-          echo "code=${VERSION_CODE:-5}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME:-1.3.0}" >> "$GITHUB_OUTPUT"
+          echo "code=${VERSION_CODE:-6}" >> "$GITHUB_OUTPUT"
 
       - name: Stage and verify debug APK
         env:
@@ -145,15 +145,17 @@ jobs:
 
           ## What's new in ${VERSION}
 
-          Patch release improving composer layout ergonomics on narrow phone screens, building on 1.2's deeper OLED near-black theme overhaul with full Room schema, DataStore, backup, and Cloudflare Worker compatibility:
+          Feature release with full web parity, DeepInfra Sandboxes, custom AI providers, slash-menu cleanup, and safer settings reset:
 
-          - **Roomier Composer & Unclipped Effort Pill:** Removed the standalone \`>_\` agent button from the Android composer footer, weighted the model selector pill so it shrinks first when space is tight, and locked the reasoning effort pill (\`X-High\`, etc.) with \`softWrap = false\` so it never wraps or gets cut off on phones.
-          - **Agent Mode via \`/agent\`:** Moved Agent mode into the slash command menu (\`/agent\` toggle, \`/agent <prompt>\` direct run, plus live Settings/model status hints) paired with a dismissible emerald \`Agent mode\` active badge above the composer.
-          - **Deeper OLED Dark Theme (from 1.2):** Keeps the layered near-black dark and incognito palettes, hairline-bordered buttons/pills/settings controls, red-tinted **Reset** action, and readable contrast throughout.
+          - **DeepInfra Sandboxes:** Added DeepInfra as a third agent sandbox provider (E2B, Novita, DeepInfra) with per-provider key storage, \`compute:sandbox\` scope guidance in Settings, Bearer-authenticated HTTP API support, NDJSON exec parsing, \`/workspace\` file tools, and full lifecycle cleanup.
+          - **Custom AI Providers:** Add, edit, and remove multiple named OpenAI- or Anthropic-compatible endpoints with Base URL, API key, manual model IDs, and \`/models\` fetching through the Worker proxy.
+          - **Slash Menu Cleanup:** Removed the duplicate \`/web\` command (keeping \`/search\`), removed helper hints from every row except Agent mode, and aligned/centered slash-command pills and web-search badges.
+          - **Reset Settings Confirmation:** Added an explicit confirmation dialog warning that reset clears settings, API keys, and custom providers before anything is erased.
+          - **Web Parity:** Carried over all recent web fixes, including the deeper OLED near-black theme, /agent command, export/import, and metrics/reasoning improvements.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --clobber
-            gh release edit "$TAG" --title "Omni mobile ${VERSION}" --notes-file release-notes.md
+            gh release edit "$TAG" --title "Omni mobile app ${VERSION}" --notes-file release-notes.md
           else
-            gh release create "$TAG" "$APK_PATH" --title "Omni mobile ${VERSION}" --notes-file release-notes.md
+            gh release create "$TAG" "$APK_PATH" --title "Omni mobile app ${VERSION}" --notes-file release-notes.md
           fi

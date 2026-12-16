@@ -79,6 +79,7 @@ object OmniCatalog {
     val SANDBOX_PROVIDERS: Map<String, SandboxProviderMeta> = linkedMapOf(
         "e2b" to SandboxProviderMeta("e2b", "E2B", "e2b_...", "e2b.dev"),
         "novita" to SandboxProviderMeta("novita", "Novita", "nvta_...", "novita.ai"),
+        "deepinfra" to SandboxProviderMeta("deepinfra", "DeepInfra Sandboxes", "Enter DeepInfra API key...", "deepinfra.com"),
     )
 
     val DEFAULT_TEMPLATES: List<PromptTemplate> = listOf(
@@ -87,10 +88,8 @@ object OmniCatalog {
             key = "search",
             label = "Search the web",
             color = "blue",
-            hint = "Runs the rest of the line",
             enableWebSearch = true,
         ),
-        PromptTemplate(key = "web", label = "Web search", color = "blue", enableWebSearch = true),
         PromptTemplate(
             key = "explain",
             label = "Simple Explainer",
@@ -218,7 +217,7 @@ object OmniCatalog {
                                     "path",
                                     buildJsonObject {
                                         put("type", "string")
-                                        put("description", "Absolute path, e.g. /home/user/data.csv")
+                                        put("description", "Absolute path, e.g. /workspace/data.csv for DeepInfra or /home/user/data.csv for E2B/Novita")
                                     },
                                 )
                                 put(
@@ -256,7 +255,7 @@ object OmniCatalog {
                                     "path",
                                     buildJsonObject {
                                         put("type", "string")
-                                        put("description", "Absolute path to read.")
+                                        put("description", "Absolute path to read, e.g. /workspace/data.csv for DeepInfra.")
                                     },
                                 )
                             },
@@ -458,15 +457,6 @@ object OmniCatalog {
                 ModelPreset("qwen/qwen3.8-2.4t-a95b", "Qwen3.8 2.4T A95B", 1048576, listOf("low", "medium", "xhigh"), "xhigh", vision = false),
             ),
         ),
-        "custom" to ProviderConfig(
-            id = "custom",
-            name = "Custom",
-            apiKeyPlaceholder = "Enter API key...",
-            defaultEndpoint = "",
-            models = emptyList(),
-            effort = CUSTOM_DEFAULT_EFFORT,
-            effortDefault = "medium",
-        ),
     )
 
     // Matches the order in <select id="settingProvider"> in index.html
@@ -482,7 +472,6 @@ object OmniCatalog {
         "deepseek",
         "xai",
         "openrouter",
-        "custom",
     )
 
     fun isNativeSearchProvider(providerId: String): Boolean =

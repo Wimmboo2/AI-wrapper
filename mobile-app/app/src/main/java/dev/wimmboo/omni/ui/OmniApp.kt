@@ -282,6 +282,7 @@ private fun ActiveMessagesPane(
         settings.model,
         settings.customModelId,
         settings.customModels,
+        settings.customProviders,
         settings.quickCustomModels,
     ) { settings.effortTiers() }
 
@@ -575,6 +576,7 @@ private fun OverlaysSlot(
             settings.customModelId,
             settings.customModelCtx,
             settings.customModels,
+            settings.customProviders,
             settings.quickCustomModels,
         ) { settings.contextWindow() }
         MetricsBottomSheet(
@@ -596,6 +598,7 @@ private fun OverlaysSlot(
             onImportSettingsClick = onRequestImportSettings,
             onConfirmImport = viewModel::confirmSettingsImport,
             onCancelImport = viewModel::cancelSettingsImport,
+            onFetchCustomModels = viewModel::fetchCustomProviderModels,
         )
     }
 

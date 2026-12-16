@@ -22,7 +22,7 @@ I use different models for different tasks: Claude for reasoning, GPT for speed,
 
 ### Chat
 
-- **11 built-in providers**: OpenAI, Anthropic, Google AI Studio, DeepInfra, NVIDIA NIM, GMI Cloud, Moonshot AI, Together AI, DeepSeek, xAI Grok, OpenRouter — plus custom OpenAI-compatible endpoints (Ollama, LiteLLM, local models)
+- **11 built-in providers**: OpenAI, Anthropic, Google AI Studio, DeepInfra, NVIDIA NIM, GMI Cloud, Moonshot AI, Together AI, DeepSeek, xAI Grok, OpenRouter — plus custom OpenAI- or Anthropic-compatible endpoints (Ollama, LiteLLM, local models)
 - 90+ preset models with context window sizes
 - Streaming responses with token-by-token rendering and a typewriter cursor
 - Stop generation mid-response
@@ -60,18 +60,18 @@ Toggle the `>_` button in the composer and the model can run real code instead o
 - The model loops — runs code, reads the output, runs more — until it can answer, up to a configurable step limit
 - Each tool call renders as a collapsed card in the transcript showing the exact code and its real stdout/stderr
 - Works across all three provider protocols (Anthropic `tool_use`, OpenAI `tool_calls`, Gemini `functionCall`)
-- Choose your sandbox backend: [E2B](https://e2b.dev/) or [Novita Agent Sandbox](https://novita.ai/sandbox). Keys are stored per provider, so switching does not mean re-pasting
+- Choose your sandbox backend: [E2B](https://e2b.dev/), [Novita Agent Sandbox](https://novita.ai/sandbox), or [DeepInfra Sandboxes](https://deepinfra.com/) (DeepInfra keys need the `compute:sandbox` scope). Keys are stored per provider, so switching does not mean re-pasting
 - Requires your own sandbox API key, stored in `localStorage` alongside your provider keys
 
 ### Settings
 
 - Per-provider API key with show/hide toggle (stored in `localStorage`, never sent anywhere except your Cloudflare Worker)
-- Custom provider section: base URL + custom model list for any OpenAI-compatible endpoint
+- Custom providers: add, edit, and remove multiple named OpenAI- or Anthropic-compatible endpoints with base URL, API key, manual model IDs, and optional `/models` fetching through the Worker
 - System prompt editor
 - Temperature slider (0–2)
 - Max output tokens slider (64–32,768) — note that many models cap lower and will reject a request above their own limit
 - Thinking toggle for providers that support it
-- E2B API key and agent step limit
+- Sandbox API keys per provider (E2B, Novita, DeepInfra) and agent step limit
 
 ### Metrics
 
@@ -148,7 +148,7 @@ Browser (index.html)
     │                             ├── Anthropic API       (Claude — different message format, system prompt handling, thinking tokens)
     │                             └── Google AI Studio    (Gemini — parts array, system instruction, Google Search grounding)
     │
-    └── POST /sandbox/*  ──→  Cloudflare Worker  ──→  E2B / Novita (agent mode only)
+    └── POST /sandbox/*  ──→  Cloudflare Worker  ──→  E2B / Novita / DeepInfra (agent mode only)
 ```
 
 The frontend is a single HTML file with vanilla JavaScript. No frameworks, no build step. Tailwind CSS v4 and Prism.js are loaded from CDN at runtime. CSS variables handle all theming — incognito mode swaps the palette by toggling one class on `<body>`.

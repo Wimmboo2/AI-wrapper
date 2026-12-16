@@ -1484,13 +1484,19 @@
     .active-mode-badge {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 5px;
       padding: 3px 10px 3px 8px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 500;
       font-family: var(--font);
+      line-height: 1;
       user-select: none;
+    }
+
+    .active-mode-badge > span {
+      line-height: 1;
     }
 
     .active-mode-badge.purple-mode {
@@ -1530,6 +1536,7 @@
       width: 13px;
       height: 13px;
       flex-shrink: 0;
+      display: block;
     }
 
     .active-mode-remove {
@@ -1596,12 +1603,21 @@
     }
 
     .slash-item-key {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 88px;
+      min-width: 88px;
+      height: 24px;
+      box-sizing: border-box;
       font-family: var(--mono);
       font-size: 12px;
       font-weight: 600;
+      line-height: 1;
+      text-align: center;
       color: var(--accent);
       background: var(--accent-soft);
-      padding: 2px 7px;
+      padding: 0 7px;
       border-radius: 6px;
       flex-shrink: 0;
     }
@@ -1615,12 +1631,14 @@
     }
 
     .slash-item-prompt {
-      font-size: 11.5px;
+      font-size: 11px;
+      line-height: 1.2;
       color: var(--text-faint);
-      white-space: nowrap;
+      text-align: right;
+      white-space: normal;
       overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 180px;
+      max-width: 112px;
+      flex-shrink: 0;
     }
 
     .composer-icon-btn.recording {
@@ -1971,6 +1989,7 @@
     .web-search-pill {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 5px;
       padding: 5px 10px 5px 8px;
       border-radius: 999px;
@@ -1980,6 +1999,7 @@
       cursor: pointer;
       font-size: 12px;
       font-weight: 450;
+      line-height: 1;
       font-family: var(--font);
       transition: background 0.12s, border-color 0.12s, color 0.12s;
     }
@@ -1996,7 +2016,7 @@
       color: var(--accent);
     }
 
-    .web-search-pill svg { width: 15px; height: 15px; flex-shrink: 0; }
+    .web-search-pill svg { width: 15px; height: 15px; flex-shrink: 0; display: block; }
     .web-search-pill-label { white-space: nowrap; line-height: 1; }
 
     /* Composer effort selector */
@@ -2758,6 +2778,26 @@
 
     .btn-primary:hover { background: #ffffff; color: #000000; }
 
+    .btn-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid var(--danger-border);
+    }
+
+    .btn-danger:hover {
+      background: rgba(224, 123, 123, 0.22);
+      border-color: rgba(224, 123, 123, 0.48);
+      color: #f2a4a4;
+    }
+
+    .modal-overlay.confirm-overlay { z-index: 130; }
+    .modal.confirm-modal { max-width: 380px; }
+    .confirm-text {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
     body.incognito .btn-primary {
       background: var(--incognito);
       color: #09090d;
@@ -2995,8 +3035,16 @@
       color: var(--text-secondary);
       font-size: 12px;
       font-family: var(--font);
+      white-space: nowrap;
       cursor: pointer;
       transition: border-color 0.12s, background 0.12s, color 0.12s;
+    }
+
+    .add-model-btn svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      display: block;
     }
 
     .add-model-btn:hover {
@@ -3026,6 +3074,126 @@
     }
 
     .remove-model-btn svg { width: 14px; height: 14px; }
+
+    .custom-provider-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-soft);
+      margin-bottom: 6px;
+    }
+
+    .custom-provider-row-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .custom-provider-row-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .custom-provider-row-meta {
+      font-size: 11px;
+      color: var(--text-faint);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .custom-provider-row-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .custom-provider-btn {
+      padding: 5px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border-soft);
+      background: var(--bg-control);
+      color: var(--text-secondary);
+      font-family: var(--font);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
+    }
+
+    .custom-provider-btn:hover {
+      background: var(--bg-active);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .custom-provider-btn.remove:hover {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+
+    .custom-provider-empty {
+      font-size: 12px;
+      color: var(--text-faint);
+      margin-bottom: 8px;
+    }
+
+    .custom-provider-editor {
+      margin: 10px 0;
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-soft);
+    }
+
+    .custom-provider-field { margin-bottom: 10px; }
+    .custom-provider-field:last-of-type { margin-bottom: 0; }
+
+    .custom-provider-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
+    }
+
+    .custom-provider-field .setting-input { font-size: 12px; padding: 8px 10px; }
+    .custom-provider-field .password-wrap .setting-input { padding-right: 40px; }
+    .custom-provider-field .segmented { width: 100%; box-sizing: border-box; }
+    .custom-provider-field .segmented-btn { flex: 1; padding: 6px 8px; font-size: 11.5px; }
+    .custom-provider-field .add-model-btn { padding: 5px 9px; font-size: 11.5px; }
+
+    .custom-provider-editor-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+      margin-top: 12px;
+    }
+
+    .custom-provider-editor-actions .btn {
+      padding: 6px 11px;
+      font-size: 12px;
+    }
+
+    .custom-provider-status {
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    .custom-provider-status.error { color: var(--danger); }
 
     .sidebar-backdrop {
       display: none;
@@ -3642,22 +3810,63 @@
           </div>
         </div>
 
-        <div class="custom-provider-section" id="customSection">
-          <div class="setting-group">
-            <label class="setting-label" for="settingCustomURL">Base URL</label>
-            <p class="setting-desc">OpenAI-compatible endpoint URL.</p>
-            <input type="url" class="setting-input setting-input-mono" id="settingCustomURL" placeholder="https://api.openai.com/v1/chat/completions" autocomplete="off" />
+        <div class="setting-group" id="customProvidersGroup">
+          <div class="setting-label-row">
+            <label class="setting-label">Custom providers</label>
           </div>
-          <div class="setting-group">
-            <div class="setting-label-row">
-              <label class="setting-label">Custom Models</label>
+          <p class="setting-desc">Add your own OpenAI- or Anthropic-compatible endpoints. Provider keys are stored with your other API keys and cleared when settings are reset.</p>
+          <div id="customProvidersList"></div>
+          <div class="custom-provider-editor" id="customProviderEditor" style="display:none;">
+            <div class="composer-add-model-head" id="customProviderEditorTitle">Add custom provider</div>
+            <div class="custom-provider-field">
+              <label class="custom-provider-label" for="customProviderName">Provider Name</label>
+              <input type="text" class="setting-input" id="customProviderName" placeholder="My provider" autocomplete="off" />
             </div>
-            <div id="customModelsList"></div>
-            <button class="add-model-btn" id="addModelBtn" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-              Add model
-            </button>
+            <div class="custom-provider-field">
+              <label class="custom-provider-label" for="customProviderBaseURL">Base URL</label>
+              <input type="url" class="setting-input setting-input-mono" id="customProviderBaseURL" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="custom-provider-field">
+              <label class="custom-provider-label" for="customProviderApiKey">API Key</label>
+              <div class="password-wrap">
+                <input type="text" class="setting-input setting-input-mono" id="customProviderApiKey" placeholder="Enter API key..." autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" />
+                <button class="password-toggle" id="customProviderApiKeyToggle" type="button" aria-label="Toggle custom provider key visibility">
+                  <svg id="customProviderApiKeyToggleIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="custom-provider-field">
+              <div class="custom-provider-label">API format</div>
+              <div class="segmented" id="customProviderFormatSegmented">
+                <button type="button" class="segmented-btn" data-format="openai">OpenAI-compatible</button>
+                <button type="button" class="segmented-btn" data-format="anthropic">Anthropic-compatible</button>
+              </div>
+              <p class="setting-desc" style="margin:6px 0 0;">OpenAI-compatible uses /chat/completions; Anthropic-compatible uses /messages.</p>
+            </div>
+            <div class="custom-provider-field">
+              <div class="setting-label-row" style="margin-bottom:6px;">
+                <span class="custom-provider-label" style="margin-bottom:0;">Models</span>
+                <button type="button" class="add-model-btn" id="customProviderFetchModelsBtn">Fetch from /models</button>
+              </div>
+              <p class="custom-provider-status" id="customProviderFetchStatus" style="display:none;"></p>
+              <div id="customProviderModelsList"></div>
+              <button type="button" class="add-model-btn" id="customProviderAddModelBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                Add model ID
+              </button>
+            </div>
+            <div class="custom-provider-editor-actions">
+              <button type="button" class="btn btn-secondary" id="customProviderCancelBtn">Cancel</button>
+              <button type="button" class="btn btn-primary" id="customProviderSaveBtn">Save provider</button>
+            </div>
           </div>
+          <button type="button" class="add-model-btn" id="addCustomProviderBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            Add custom provider
+          </button>
         </div>
 
         <div class="setting-group">
@@ -3668,10 +3877,11 @@
 
         <div class="setting-group">
           <label class="setting-label" for="settingSandboxProvider">Agent sandbox provider</label>
-          <p class="setting-desc">Which service runs the code in agent mode. Both bill per second of sandbox lifetime, so sandboxes are killed as soon as a run ends. Keys are stored per provider, so you can switch without re-pasting.</p>
+          <p class="setting-desc">Which service runs the code in agent mode. Providers bill per second of sandbox lifetime, so sandboxes are killed as soon as a run ends. Keys are stored per provider, so you can switch without re-pasting.</p>
           <div class="segmented" id="sandboxProviderSegmented">
             <button type="button" class="segmented-btn" data-sandbox="e2b">E2B</button>
             <button type="button" class="segmented-btn" data-sandbox="novita">Novita</button>
+            <button type="button" class="segmented-btn" data-sandbox="deepinfra">DeepInfra</button>
           </div>
         </div>
 
@@ -3687,6 +3897,7 @@
               </svg>
             </button>
           </div>
+          <p class="setting-desc" id="sandboxKeyNote" style="display:none; margin-top:8px; margin-bottom:0;">DeepInfra API keys require the <code>compute:sandbox</code> scope enabled on the key in the DeepInfra dashboard (Keys).</p>
         </div>
 
         <div class="setting-group">
@@ -3820,6 +4031,21 @@
       <div class="modal-footer">
         <button class="btn btn-secondary" id="resetSettingsBtn">Reset</button>
         <button class="btn btn-primary" id="saveSettingsBtn">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay confirm-overlay" id="resetConfirmModal" role="dialog" aria-modal="true" aria-labelledby="resetConfirmTitle">
+    <div class="modal confirm-modal">
+      <div class="modal-header">
+        <h2 class="modal-title" id="resetConfirmTitle">Reset settings?</h2>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-text">This will clear all saved settings, API keys, and custom providers on this device. This cannot be undone.</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="resetConfirmCancelBtn" type="button">Cancel</button>
+        <button class="btn btn-danger" id="resetConfirmOkBtn" type="button">Confirm / Reset</button>
       </div>
     </div>
   </div>
@@ -4089,20 +4315,12 @@
             { id: 'qwen/qwen3.8-flash', name: 'Qwen3.8 Flash', ctx: 1000000 },
             { id: 'qwen/qwen3.8-2.4t-a95b', name: 'Qwen3.8 2.4T A95B', ctx: 1048576, effort: ['low', 'medium', 'xhigh'], effortDefault: 'xhigh', vision: false },
           ]
-        },
-        custom: {
-          name: 'Custom',
-          apiKeyPlaceholder: 'Enter API key...',
-          models: [],
-          effort: ['low', 'medium', 'high', 'xhigh', 'max'],
-          effortDefault: 'medium',
         }
       };
 
       var DEFAULT_TEMPLATES = [
         { key: 'code', label: 'Code mode', color: 'purple', prompt: '', enableCodeMode: true },
-        { key: 'search', label: 'Search the web', color: 'blue', prompt: '', hint: 'Runs the rest of the line', enableWebSearch: true },
-        { key: 'web', label: 'Web search', color: 'blue', prompt: '', enableWebSearch: true },
+        { key: 'search', label: 'Search the web', color: 'blue', prompt: '', enableWebSearch: true },
         { key: 'explain', label: 'Simple Explainer', color: 'amber', prompt: '', prefix: 'Explain this topic simply and clearly, step by step: ' },
         { key: 'summarize', label: 'Summarize Text', color: 'emerald', prompt: '', prefix: 'Summarize the key takeaways and main points of the following text: ' },
         { key: 'refactor', label: 'Code Refactor', color: 'purple', prompt: '', prefix: 'Refactor and optimize the following code: ', enableCodeMode: true },
@@ -4126,6 +4344,7 @@
         proxyKey: '',
         customBaseURL: '',
         customModels: [],
+        customProviders: [],
         customModelId: '',
         customModelCtx: 8192,
         systemPrompt: '',
@@ -4252,17 +4471,30 @@
           if (k === 'apiEndpoint' && !String(merged[k] || '').trim()) {
             merged[k] = DEFAULT_SETTINGS.apiEndpoint;
           }
-          if (k === 'promptTemplates' && Array.isArray(merged[k]) && !merged[k].some(function(t) { return t && t.key === 'search'; })) {
-            var searchTpl = null;
-            for (var si = 0; si < DEFAULT_TEMPLATES.length; si++) {
-              if (DEFAULT_TEMPLATES[si].key === 'search') searchTpl = DEFAULT_TEMPLATES[si];
-            }
-            if (searchTpl) {
-              var at = 0;
-              for (var ti = 0; ti < merged[k].length; ti++) {
-                if (merged[k][ti] && merged[k][ti].key === 'web') { at = ti; break; }
+          if (k === 'promptTemplates') {
+            if (!Array.isArray(merged[k])) merged[k] = DEFAULT_TEMPLATES.slice();
+            merged[k] = merged[k].filter(function(t) {
+              return t && String(t.key || '').toLowerCase() !== 'web';
+            }).map(function(t) {
+              if (t && String(t.key || '').toLowerCase() === 'search' && t.hint) {
+                var copy = Object.assign({}, t);
+                delete copy.hint;
+                return copy;
               }
-              merged[k].splice(at, 0, searchTpl);
+              return t;
+            });
+            if (!merged[k].some(function(t) { return t && t.key === 'search'; })) {
+              var searchTpl = null;
+              for (var si = 0; si < DEFAULT_TEMPLATES.length; si++) {
+                if (DEFAULT_TEMPLATES[si].key === 'search') searchTpl = DEFAULT_TEMPLATES[si];
+              }
+              if (searchTpl) {
+                var at = 0;
+                for (var ci = 0; ci < merged[k].length; ci++) {
+                  if (merged[k][ci] && merged[k][ci].key === 'code') { at = ci + 1; break; }
+                }
+                merged[k].splice(at, 0, searchTpl);
+              }
             }
           }
         }
@@ -4273,7 +4505,61 @@
           merged.provider = 'openai';
           merged.model = DEFAULT_SETTINGS.model;
         }
+        merged.customProviders = normalizeCustomProviders(merged.customProviders);
+        if (merged.provider === 'custom' || (!merged.customProviders.length && (String(merged.customBaseURL || '').trim() || (Array.isArray(merged.customModels) && merged.customModels.length)))) {
+          if (!merged.customProviders.some(function(p) { return p.id === 'custom'; })) {
+            merged.customProviders.push({
+              id: 'custom',
+              name: 'Custom',
+              baseURL: String(merged.customBaseURL || '').trim(),
+              format: 'openai',
+              models: normalizeCustomModelList(merged.customModels),
+            });
+          }
+        }
+        if (!PROVIDERS[merged.provider] && !merged.customProviders.some(function(p) { return p.id === merged.provider; })) {
+          merged.provider = DEFAULT_SETTINGS.provider;
+          merged.model = DEFAULT_SETTINGS.model;
+        }
         return merged;
+      }
+
+      function normalizeCustomModelList(list) {
+        var out = [];
+        var seen = {};
+        if (!Array.isArray(list)) return out;
+        for (var i = 0; i < list.length; i++) {
+          var m = list[i];
+          if (!m || typeof m !== 'object') continue;
+          var id = String(m.id || '').trim();
+          if (!id || seen[id]) continue;
+          seen[id] = true;
+          var ctx = parseInt(m.ctx, 10);
+          if (!isFinite(ctx) || ctx <= 0) ctx = 8192;
+          out.push({ id: id, name: String(m.name || id).trim() || id, ctx: ctx });
+        }
+        return out;
+      }
+
+      function normalizeCustomProviders(list) {
+        var out = [];
+        var seen = {};
+        if (!Array.isArray(list)) return out;
+        for (var i = 0; i < list.length; i++) {
+          var p = list[i];
+          if (!p || typeof p !== 'object') continue;
+          var id = String(p.id || '').trim() || ('custom_' + uid());
+          if (seen[id]) continue;
+          seen[id] = true;
+          out.push({
+            id: id,
+            name: String(p.name || '').trim() || 'Custom provider',
+            baseURL: String(p.baseURL || '').trim(),
+            format: String(p.format || '').toLowerCase() === 'anthropic' ? 'anthropic' : 'openai',
+            models: normalizeCustomModelList(p.models),
+          });
+        }
+        return out;
       }
 
       function saveSettings() {
@@ -4334,12 +4620,42 @@
         input.click();
       }
 
+      function getCustomProvider(providerId) {
+        var list = settings.customProviders || [];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] && list[i].id === providerId) return list[i];
+        }
+        return null;
+      }
+
+      function storedProviderKey(providerId) {
+        var keys = settings.apiKeys || {};
+        if (keys[providerId]) return keys[providerId];
+        if (providerId === settings.provider && !Object.keys(keys).length) return settings.apiKey || '';
+        return '';
+      }
+
       function getProviderConfig(providerId) {
-        return PROVIDERS[providerId] || null;
+        if (PROVIDERS[providerId]) return PROVIDERS[providerId];
+        var cp = getCustomProvider(providerId);
+        if (!cp) return null;
+        return {
+          name: cp.name || providerId,
+          apiKeyPlaceholder: 'Enter API key...',
+          defaultEndpoint: cp.baseURL || '',
+          format: cp.format === 'anthropic' ? 'anthropic' : 'openai',
+          custom: true,
+          effort: ['low', 'medium', 'high', 'xhigh', 'max'],
+          effortDefault: 'medium',
+          models: (cp.models || []).map(function(m) {
+            return { id: m.id, name: m.name || m.id, ctx: m.ctx || 8192 };
+          }),
+        };
       }
 
       function getAvailableModels(providerId) {
-        if (providerId === 'custom') return settings.customModels || [];
+        var cp = getCustomProvider(providerId);
+        if (cp) return cp.models || [];
         var cfg = getProviderConfig(providerId);
         return cfg ? (cfg.models || []) : [];
       }
@@ -4368,7 +4684,7 @@
         if (m && Array.isArray(m.effort) && m.effort.length) return m.effort;
         var pCfg = getProviderConfig(settings.provider);
         if (pCfg && Array.isArray(pCfg.effort) && pCfg.effort.length) return pCfg.effort;
-        if (settings.provider === 'custom') {
+        if (getCustomProvider(settings.provider)) {
           return ['low', 'medium', 'high', 'xhigh', 'max'];
         }
         return null;
@@ -4721,8 +5037,9 @@
       }
 
       function getCustomModelsForCurrentProvider() {
-        if (settings.provider === 'custom') {
-          return settings.customModels || [];
+        var activeCp = getCustomProvider(settings.provider);
+        if (activeCp) {
+          return activeCp.models || [];
         } else {
           var res = [];
           var quick = settings.quickCustomModels || [];
@@ -4736,11 +5053,12 @@
       }
 
       function getAllModelsForComposer() {
+        var activeCp = getCustomProvider(settings.provider);
+        if (activeCp) {
+          return activeCp.models || [];
+        }
         var models = getAvailableModels(settings.provider);
         var quickModels = getCustomModelsForCurrentProvider();
-        if (settings.provider === 'custom') {
-          return models;
-        }
         return models.concat(quickModels);
       }
 
@@ -4806,8 +5124,9 @@
       }
 
       function deleteCustomModel(modelId) {
-        if (settings.provider === 'custom') {
-          settings.customModels = (settings.customModels || []).filter(function(m) { return m.id !== modelId; });
+        var activeCp = getCustomProvider(settings.provider);
+        if (activeCp) {
+          activeCp.models = (activeCp.models || []).filter(function(m) { return m.id !== modelId; });
         } else {
           settings.quickCustomModels = (settings.quickCustomModels || []).filter(function(m) {
             return !(m.provider === settings.provider && m.id === modelId);
@@ -4859,9 +5178,10 @@
         var currentModel = settings.model === '__custom__' ? settings.customModelId : settings.model;
         var providerCfg = getProviderConfig(settings.provider);
         var providerName = providerCfg ? providerCfg.name : settings.provider;
+        var activeCustom = getCustomProvider(settings.provider);
 
         var customModels = getCustomModelsForCurrentProvider();
-        var presetModels = providerCfg ? (providerCfg.models || []) : [];
+        var presetModels = activeCustom ? [] : (providerCfg ? (providerCfg.models || []) : []);
 
         var found = false;
 
@@ -4999,9 +5319,12 @@
         if (!dropdown) return;
         dropdown.innerHTML = '';
         var keys = Object.keys(PROVIDERS);
+        var custom = settings.customProviders || [];
+        for (var c = 0; c < custom.length; c++) keys.push(custom[c].id);
         for (var i = 0; i < keys.length; i++) {
           var key = keys[i];
-          var cfg = PROVIDERS[key];
+          var cfg = PROVIDERS[key] || getCustomProvider(key);
+          if (!cfg) continue;
           var opt = document.createElement('div');
           opt.className = 'provider-option';
           opt.setAttribute('data-key', key);
@@ -5041,7 +5364,7 @@
         if (sel) sel.value = key;
         var models = getAvailableModels(key);
         settings.model = models.length ? models[0].id : '';
-        toggleCustomSection();
+        settings.apiKey = (settings.apiKeys && settings.apiKeys[key]) || '';
         updateProviderPlaceholder();
         updateProviderURLInfo();
         clampEffort();
@@ -5067,33 +5390,35 @@
         if (!id) { showToast('Model ID is required'); return; }
         var name = $('composerAddModelName').value.trim() || id;
         var ctx = parseInt($('composerAddModelCtx').value, 10) || 131072;
+        var activeCp = getCustomProvider(settings.provider);
 
-        if (settings.provider === 'custom') {
-          if (!settings.customModels) settings.customModels = [];
+        if (activeCp) {
+          if (!Array.isArray(activeCp.models)) activeCp.models = [];
           if (editingModelId !== null) {
             var updated = false;
-            for (var i = 0; i < settings.customModels.length; i++) {
-              if (settings.customModels[i].id === editingModelId) {
-                settings.customModels[i].id = id;
-                settings.customModels[i].name = name;
-                settings.customModels[i].ctx = ctx;
+            for (var i = 0; i < activeCp.models.length; i++) {
+              if (activeCp.models[i].id === editingModelId) {
+                activeCp.models[i].id = id;
+                activeCp.models[i].name = name;
+                activeCp.models[i].ctx = ctx;
                 updated = true;
                 break;
               }
             }
-            if (!updated) settings.customModels.push({ id: id, name: name, ctx: ctx });
+            if (!updated) activeCp.models.push({ id: id, name: name, ctx: ctx });
           } else {
             var exists = false;
-            for (var i = 0; i < settings.customModels.length; i++) {
-              if (settings.customModels[i].id === id) {
-                settings.customModels[i].name = name;
-                settings.customModels[i].ctx = ctx;
+            for (var i = 0; i < activeCp.models.length; i++) {
+              if (activeCp.models[i].id === id) {
+                activeCp.models[i].name = name;
+                activeCp.models[i].ctx = ctx;
                 exists = true;
                 break;
               }
             }
-            if (!exists) settings.customModels.push({ id: id, name: name, ctx: ctx });
+            if (!exists) activeCp.models.push({ id: id, name: name, ctx: ctx });
           }
+          if (activeCp.id === 'custom') settings.customModels = activeCp.models;
         } else {
           if (!settings.quickCustomModels) settings.quickCustomModels = [];
           if (editingModelId !== null) {
@@ -6726,40 +7051,291 @@
       function collapseSidebar() { sidebarCollapsed = true; applySidebarState(); }
       function expandSidebar() { sidebarCollapsed = false; applySidebarState(); }
 
-      function renderCustomModels() {
-        var list = $('customModelsList');
+      var editingCustomProviderId = null;
+      var customProviderDraft = null;
+      var customProviderFetchSeq = 0;
+
+      function formatProviderFormatLabel(fmt) {
+        return fmt === 'anthropic' ? 'Anthropic-compatible' : 'OpenAI-compatible';
+      }
+
+      function renderCustomProviders() {
+        var list = $('customProvidersList');
+        if (!list) return;
         list.innerHTML = '';
-        if (!settings.customModels) settings.customModels = [];
-        for (var i = 0; i < settings.customModels.length; i++) {
-          var m = settings.customModels[i];
+        var providers = settings.customProviders || [];
+        if (!providers.length) {
+          var empty = document.createElement('div');
+          empty.className = 'custom-provider-empty';
+          empty.textContent = 'No custom providers yet.';
+          list.appendChild(empty);
+          return;
+        }
+        providers.forEach(function(cp) {
+          var row = document.createElement('div');
+          row.className = 'custom-provider-row';
+          var info = document.createElement('div');
+          info.className = 'custom-provider-row-info';
+          var name = document.createElement('div');
+          name.className = 'custom-provider-row-name';
+          name.textContent = cp.name || cp.id;
+          var meta = document.createElement('div');
+          meta.className = 'custom-provider-row-meta';
+          var modelCount = (cp.models || []).length;
+          meta.textContent = formatProviderFormatLabel(cp.format) + ' \u00b7 ' + (cp.baseURL || 'No base URL') + ' \u00b7 ' + modelCount + ' model' + (modelCount === 1 ? '' : 's');
+          info.appendChild(name);
+          info.appendChild(meta);
+          var actions = document.createElement('div');
+          actions.className = 'custom-provider-row-actions';
+          var editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'custom-provider-btn';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', function() { openCustomProviderEditor(cp.id); });
+          var removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'custom-provider-btn remove';
+          removeBtn.textContent = 'Remove';
+          removeBtn.addEventListener('click', function() { removeCustomProvider(cp.id); });
+          actions.appendChild(editBtn);
+          actions.appendChild(removeBtn);
+          row.appendChild(info);
+          row.appendChild(actions);
+          list.appendChild(row);
+        });
+      }
+
+      function setCustomProviderFormat(format) {
+        if (!customProviderDraft) return;
+        customProviderDraft.format = format === 'anthropic' ? 'anthropic' : 'openai';
+        var seg = $('customProviderFormatSegmented');
+        if (!seg) return;
+        var btns = seg.querySelectorAll('.segmented-btn');
+        for (var i = 0; i < btns.length; i++) {
+          btns[i].classList.toggle('active', btns[i].getAttribute('data-format') === customProviderDraft.format);
+        }
+      }
+
+      function renderCustomProviderModelsEditor() {
+        var list = $('customProviderModelsList');
+        if (!list || !customProviderDraft) return;
+        list.innerHTML = '';
+        var models = customProviderDraft.models || [];
+        if (!models.length) {
+          var empty = document.createElement('div');
+          empty.className = 'custom-provider-empty';
+          empty.textContent = 'No models yet. Add a model ID or fetch from /models.';
+          list.appendChild(empty);
+        }
+        models.forEach(function(m, idx) {
           var entry = document.createElement('div');
           entry.className = 'custom-model-entry';
           entry.innerHTML =
-            '<input type="text" class="custom-model-name" placeholder="Model name" value="' + escapeHtml(m.name || '') + '" data-idx="' + i + '" />' +
-            '<input type="text" class="custom-model-id setting-input-mono" placeholder="Model ID" value="' + escapeHtml(m.id || '') + '" data-idx="' + i + '" />' +
-            '<input type="number" class="custom-model-ctx" placeholder="Context" value="' + (m.ctx || '') + '" data-idx="' + i + '" min="1" />' +
-            '<button class="remove-model-btn" data-idx="' + i + '" type="button">' + ICONS.x + '</button>';
+            '<input type="text" class="custom-model-name" placeholder="Model name" value="' + escapeHtml(m.name || '') + '" data-idx="' + idx + '" />' +
+            '<input type="text" class="custom-model-id setting-input-mono" placeholder="Model ID" value="' + escapeHtml(m.id || '') + '" data-idx="' + idx + '" />' +
+            '<input type="number" class="custom-model-ctx" placeholder="Context" value="' + (m.ctx || '') + '" data-idx="' + idx + '" min="1" />' +
+            '<button class="remove-model-btn" data-idx="' + idx + '" type="button" aria-label="Remove model">' + ICONS.x + '</button>';
           list.appendChild(entry);
-        }
+        });
         var inputs = list.querySelectorAll('input');
         for (var j = 0; j < inputs.length; j++) {
           inputs[j].addEventListener('input', function() {
+            if (!customProviderDraft) return;
             var idx = parseInt(this.dataset.idx, 10);
-            if (isNaN(idx) || !settings.customModels[idx]) return;
-            if (this.classList.contains('custom-model-name')) settings.customModels[idx].name = this.value;
-            else if (this.classList.contains('custom-model-id')) settings.customModels[idx].id = this.value;
-            else if (this.classList.contains('custom-model-ctx')) settings.customModels[idx].ctx = parseInt(this.value, 10) || 0;
+            if (isNaN(idx) || !customProviderDraft.models[idx]) return;
+            if (this.classList.contains('custom-model-name')) customProviderDraft.models[idx].name = this.value;
+            else if (this.classList.contains('custom-model-id')) customProviderDraft.models[idx].id = this.value;
+            else if (this.classList.contains('custom-model-ctx')) customProviderDraft.models[idx].ctx = parseInt(this.value, 10) || 0;
           });
         }
         var removeBtns = list.querySelectorAll('.remove-model-btn');
         for (var k = 0; k < removeBtns.length; k++) {
           removeBtns[k].addEventListener('click', function() {
+            if (!customProviderDraft) return;
             var idx = parseInt(this.dataset.idx, 10);
-            if (isNaN(idx) || !settings.customModels[idx]) return;
-            settings.customModels.splice(idx, 1);
-            renderCustomModels();
+            if (isNaN(idx) || !customProviderDraft.models[idx]) return;
+            customProviderDraft.models.splice(idx, 1);
+            renderCustomProviderModelsEditor();
           });
         }
+      }
+
+      function setCustomProviderStatus(text, isError) {
+        var el = $('customProviderFetchStatus');
+        if (!el) return;
+        if (!text) { el.style.display = 'none'; el.textContent = ''; el.classList.remove('error'); return; }
+        el.style.display = '';
+        el.textContent = text;
+        el.classList.toggle('error', !!isError);
+      }
+
+      function openCustomProviderEditor(providerId) {
+        var cp = providerId ? getCustomProvider(providerId) : null;
+        var id = cp ? cp.id : ('custom_' + uid());
+        editingCustomProviderId = cp ? cp.id : null;
+        customProviderDraft = {
+          id: id,
+          name: cp ? (cp.name || '') : '',
+          baseURL: cp ? (cp.baseURL || '') : '',
+          format: cp && cp.format === 'anthropic' ? 'anthropic' : 'openai',
+          models: cp ? (cp.models || []).map(function(m) { return { id: m.id || '', name: m.name || '', ctx: m.ctx || 8192 }; }) : [],
+          apiKey: cp ? storedProviderKey(cp.id) : '',
+        };
+        $('customProviderEditorTitle').textContent = cp ? 'Edit custom provider' : 'Add custom provider';
+        $('customProviderName').value = customProviderDraft.name;
+        $('customProviderBaseURL').value = customProviderDraft.baseURL;
+        showSecretField($('customProviderApiKey'), customProviderDraft.apiKey, false);
+        if ($('customProviderApiKeyToggleIcon')) $('customProviderApiKeyToggleIcon').innerHTML = ICONS.eye;
+        setCustomProviderFormat(customProviderDraft.format);
+        renderCustomProviderModelsEditor();
+        setCustomProviderStatus('', false);
+        var editor = $('customProviderEditor');
+        if (editor) editor.style.display = '';
+        var addBtn = $('addCustomProviderBtn');
+        if (addBtn) addBtn.style.display = 'none';
+        var nameInput = $('customProviderName');
+        if (nameInput) nameInput.focus();
+      }
+
+      function closeCustomProviderEditor() {
+        editingCustomProviderId = null;
+        customProviderDraft = null;
+        customProviderFetchSeq++;
+        var editor = $('customProviderEditor');
+        if (editor) editor.style.display = 'none';
+        var addBtn = $('addCustomProviderBtn');
+        if (addBtn) addBtn.style.display = '';
+        var input = $('customProviderApiKey');
+        if (input) showSecretField(input, '', false);
+        setCustomProviderStatus('', false);
+      }
+
+      function removeCustomProvider(providerId) {
+        var cp = getCustomProvider(providerId);
+        if (!cp) return;
+        if (!window.confirm('Remove custom provider "' + cp.name + '"? Its saved API key will also be removed.')) return;
+        settings.customProviders = (settings.customProviders || []).filter(function(p) { return p.id !== providerId; });
+        if (settings.apiKeys) delete settings.apiKeys[providerId];
+        if (editingCustomProviderId === providerId) closeCustomProviderEditor();
+        if (settings.provider === providerId) {
+          settings.provider = DEFAULT_SETTINGS.provider;
+          settings.model = DEFAULT_SETTINGS.model;
+          settings.apiKey = (settings.apiKeys && settings.apiKeys[settings.provider]) || '';
+        }
+        saveSettings();
+        renderCustomProviders();
+        updateProviderPlaceholder();
+        updateProviderURLInfo();
+        updateProviderPickerLabel();
+        populateComposerModelSelect();
+        updateComposerEffort();
+        syncAgentButton();
+        showToast('Custom provider removed', 'info');
+      }
+
+      function saveCustomProviderFromEditor() {
+        if (!customProviderDraft) return;
+        var name = $('customProviderName').value.trim();
+        var baseURL = $('customProviderBaseURL').value.trim().replace(/\/+$/, '');
+        var format = customProviderDraft.format === 'anthropic' ? 'anthropic' : 'openai';
+        var apiKey = readSecretField($('customProviderApiKey'), customProviderDraft.apiKey || '').trim();
+        if (!name) { setCustomProviderStatus('Provider name is required.', true); return; }
+        if (!baseURL || !/^https:\/\//i.test(baseURL)) { setCustomProviderStatus('Base URL must be a valid https:// URL.', true); return; }
+        try {
+          var parsedUrl = new URL(baseURL);
+          if (parsedUrl.protocol !== 'https:') throw new Error('bad');
+        } catch (_) {
+          setCustomProviderStatus('Base URL must be a valid https:// URL.', true);
+          return;
+        }
+        var models = [];
+        var seen = {};
+        var rawModels = customProviderDraft.models || [];
+        for (var i = 0; i < rawModels.length; i++) {
+          var mid = String(rawModels[i].id || '').trim();
+          if (!mid || seen[mid]) continue;
+          seen[mid] = true;
+          var ctx = parseInt(rawModels[i].ctx, 10);
+          if (!isFinite(ctx) || ctx <= 0) ctx = 8192;
+          models.push({ id: mid, name: String(rawModels[i].name || mid).trim() || mid, ctx: ctx });
+        }
+        if (!models.length) { setCustomProviderStatus('Add at least one model ID.', true); return; }
+        var id = customProviderDraft.id || ('custom_' + uid());
+        var provider = { id: id, name: name, baseURL: baseURL, format: format, models: models };
+        if (!Array.isArray(settings.customProviders)) settings.customProviders = [];
+        var idx = -1;
+        for (var p = 0; p < settings.customProviders.length; p++) {
+          if (settings.customProviders[p].id === id) { idx = p; break; }
+        }
+        if (idx >= 0) settings.customProviders[idx] = provider;
+        else settings.customProviders.push(provider);
+        if (!settings.apiKeys) settings.apiKeys = {};
+        if (apiKey) settings.apiKeys[id] = apiKey;
+        else delete settings.apiKeys[id];
+        if (id === 'custom') {
+          settings.customBaseURL = baseURL;
+          settings.customModels = models.slice();
+        }
+        if (settings.provider === id) {
+          settings.apiKey = apiKey;
+          var activeModels = getAvailableModels(id);
+          if (!activeModels.some(function(m) { return m.id === settings.model; })) {
+            settings.model = activeModels.length ? activeModels[0].id : '';
+          }
+        }
+        saveSettings();
+        closeCustomProviderEditor();
+        renderCustomProviders();
+        updateProviderPlaceholder();
+        updateProviderURLInfo();
+        updateProviderPickerLabel();
+        clampEffort();
+        renderEffortControl();
+        updateComposerEffort();
+        populateComposerModelSelect();
+        syncAgentButton();
+        showToast(idx >= 0 ? 'Custom provider updated' : 'Custom provider added', 'info');
+      }
+
+      function fetchCustomProviderModels() {
+        if (!customProviderDraft) return;
+        var baseURL = $('customProviderBaseURL').value.trim();
+        var apiKey = readSecretField($('customProviderApiKey'), customProviderDraft.apiKey || '').trim();
+        var format = customProviderDraft.format === 'anthropic' ? 'anthropic' : 'openai';
+        if (!baseURL || !/^https:\/\//i.test(baseURL)) { setCustomProviderStatus('Enter a valid https:// Base URL first.', true); return; }
+        if (!apiKey) { setCustomProviderStatus('Enter an API key to fetch models.', true); return; }
+        var seq = ++customProviderFetchSeq;
+        setCustomProviderStatus('Fetching models...', false);
+        fetch(agentEndpoint('/custom/models'), {
+          method: 'POST',
+          headers: workerHeaders(),
+          body: JSON.stringify({ baseURL: baseURL, apiKey: apiKey, format: format }),
+        }).then(function(res) {
+          return res.json().then(function(data) { return { ok: res.ok, data: data }; });
+        }).then(function(result) {
+          if (seq !== customProviderFetchSeq || !customProviderDraft) return;
+          var data = result.data || {};
+          if (!result.ok || data.error) {
+            setCustomProviderStatus((data.error && data.error.message) || 'Could not fetch models.', true);
+            return;
+          }
+          var fetched = Array.isArray(data.models) ? data.models : [];
+          var existing = {};
+          (customProviderDraft.models || []).forEach(function(m) { if (m.id) existing[m.id] = true; });
+          var added = 0;
+          fetched.forEach(function(m) {
+            var mid = String((m && m.id) || '').trim();
+            if (!mid || existing[mid]) return;
+            existing[mid] = true;
+            customProviderDraft.models.push({ id: mid, name: String((m && m.name) || mid).trim() || mid, ctx: 8192 });
+            added++;
+          });
+          renderCustomProviderModelsEditor();
+          setCustomProviderStatus(added ? ('Added ' + added + ' model' + (added === 1 ? '' : 's') + ' from /models.') : 'No new models found.', false);
+        }).catch(function(err) {
+          if (seq !== customProviderFetchSeq) return;
+          setCustomProviderStatus('Could not fetch models: ' + ((err && err.message) || 'network error'), true);
+        });
       }
 
       // Password inputs report a fixed length after a reload (the browser's
@@ -6838,7 +7414,20 @@
       function syncSettingsUI() {
         $('settingEndpoint').value = settings.apiEndpoint || '';
         showSecretField($('settingProxyKey'), settings.proxyKey || '', false);
-        $('settingProvider').value = settings.provider || 'openai';
+        var sel = $('settingProvider');
+        if (sel) {
+          var hasOpt = false;
+          for (var oi = 0; oi < sel.options.length; oi++) {
+            if (sel.options[oi].value === settings.provider) { hasOpt = true; break; }
+          }
+          if (!hasOpt && getCustomProvider(settings.provider)) {
+            var customOpt = document.createElement('option');
+            customOpt.value = settings.provider;
+            customOpt.textContent = getCustomProvider(settings.provider).name || settings.provider;
+            sel.appendChild(customOpt);
+          }
+          sel.value = settings.provider || 'openai';
+        }
         $('settingTemp').value = settings.temperature;
         $('tempValue').textContent = Number(settings.temperature).toFixed(2);
         $('settingMaxTokens').value = settings.maxTokens;
@@ -6846,15 +7435,14 @@
         updateSliderFill($('settingTemp'));
         updateSliderFill($('settingMaxTokens'));
         $('settingThinking').checked = settings.thinking;
-        $('settingCustomURL').value = settings.customBaseURL || '';
         $('settingSystemPrompt').value = settings.systemPrompt || '';
         renderSandboxProviderControl();
         syncSandboxKeyField();
         $('settingAgentSteps').value = settings.agentMaxSteps;
         $('agentStepsValue').textContent = settings.agentMaxSteps;
         updateSliderFill($('settingAgentSteps'));
-        renderCustomModels();
-        toggleCustomSection();
+        closeCustomProviderEditor();
+        renderCustomProviders();
         renderEffortControl();
         closeEffortMenu($('settingsEffortWrap'));
         renderSearchModeControl();
@@ -6870,17 +7458,12 @@
         updateProviderPickerLabel();
       }
 
-      function toggleCustomSection() {
-        var section = $('customSection');
-        section.classList.toggle('visible', settings.provider === 'custom');
-      }
-
       function updateProviderPlaceholder() {
         var cfg = getProviderConfig(settings.provider);
         var input = $('settingApiKey');
         if (cfg && cfg.apiKeyPlaceholder) { input.placeholder = cfg.apiKeyPlaceholder; }
         else { input.placeholder = 'Enter API key...'; }
-        showSecretField(input, settings.apiKeys[settings.provider] || settings.apiKey || '', false);
+        showSecretField(input, storedProviderKey(settings.provider), false);
         if ($('apiKeyToggleIcon')) $('apiKeyToggleIcon').innerHTML = ICONS.eye;
       }
 
@@ -6902,8 +7485,7 @@
       function commitSettingsFromForm() {
         settings.apiEndpoint = $('settingEndpoint').value.trim();
         settings.proxyKey = readSecretField($('settingProxyKey'), settings.proxyKey || '');
-        settings.provider = $('settingProvider').value;
-        var newKey = readSecretField($('settingApiKey'), settings.apiKeys[settings.provider] || settings.apiKey || '');
+        var newKey = readSecretField($('settingApiKey'), storedProviderKey(settings.provider));
         if (newKey) { settings.apiKeys[settings.provider] = newKey; }
         else { delete settings.apiKeys[settings.provider]; }
         settings.apiKey = newKey;
@@ -6911,7 +7493,6 @@
         settings.temperature = Number($('settingTemp').value);
         settings.maxTokens = Number($('settingMaxTokens').value);
         settings.thinking = $('settingThinking').checked;
-        settings.customBaseURL = $('settingCustomURL').value.trim();
         settings.systemPrompt = $('settingSystemPrompt').value.trim();
         settings.sandboxProvider = pendingSandboxProvider || 'e2b';
         if (!settings.sandboxKeys) settings.sandboxKeys = {};
@@ -6963,6 +7544,7 @@
       function closeSettings() {
         closeEffortMenu($('settingsEffortWrap'));
         closeProviderPicker();
+        closeCustomProviderEditor();
         commitSettingsFromForm();
         settingsModal.classList.remove('open');
         refreshAfterSettingsChange();
@@ -7036,6 +7618,8 @@
               next.sandboxKeys = stringMap(next.sandboxKeys);
               if (!plainObject(next.implicitThinkModels)) next.implicitThinkModels = {};
               if (!Array.isArray(next.customModels)) next.customModels = [];
+              if (!Array.isArray(next.customProviders)) next.customProviders = [];
+              next.customProviders = normalizeCustomProviders(next.customProviders);
               if (!Array.isArray(next.quickCustomModels)) next.quickCustomModels = [];
               if (!Array.isArray(next.promptTemplates) || !next.promptTemplates.length) next.promptTemplates = DEFAULT_TEMPLATES.slice();
               next.temperature = finiteOr(next.temperature, DEFAULT_SETTINGS.temperature);
@@ -7072,7 +7656,21 @@
       function resetSettings() {
         settings = mergeSettings(null);
         saveSettings();
+        pendingSandboxProvider = null;
+        secretDrafts = {};
+        closeCustomProviderEditor();
         syncSettingsUI();
+        refreshAfterSettingsChange();
+      }
+
+      function openResetConfirm() {
+        var modal = $('resetConfirmModal');
+        if (modal) modal.classList.add('open');
+      }
+
+      function closeResetConfirm() {
+        var modal = $('resetConfirmModal');
+        if (modal) modal.classList.remove('open');
       }
 
       var LENGTH_HINTS = {
@@ -7091,10 +7689,11 @@
       // ---------------------------------------------------------------
 
       // Mirrors SANDBOX_PROVIDERS in worker.js. Novita's Agent Sandbox is
-      // wire-compatible with E2B, so the two share one code path end to end.
+      // wire-compatible with E2B; DeepInfra Sandboxes uses its own HTTP API.
       var SANDBOX_PROVIDERS = {
         e2b: { label: 'E2B', placeholder: 'e2b_...', site: 'e2b.dev' },
         novita: { label: 'Novita', placeholder: 'nvta_...', site: 'novita.ai' },
+        deepinfra: { label: 'DeepInfra Sandboxes', placeholder: 'Enter DeepInfra API key...', site: 'deepinfra.com' },
       };
 
       function activeSandboxProvider() {
@@ -7133,7 +7732,7 @@
           parameters: {
             type: 'object',
             properties: {
-              path: { type: 'string', description: 'Absolute path, e.g. /home/user/data.csv' },
+              path: { type: 'string', description: 'Absolute path, e.g. /workspace/data.csv for DeepInfra or /home/user/data.csv for E2B/Novita' },
               content: { type: 'string', description: 'The full file contents.' },
             },
             required: ['path', 'content'],
@@ -7144,7 +7743,7 @@
           description: 'Read a text file back from the sandbox.',
           parameters: {
             type: 'object',
-            properties: { path: { type: 'string', description: 'Absolute path to read.' } },
+            properties: { path: { type: 'string', description: 'Absolute path to read, e.g. /workspace/data.csv for DeepInfra' } },
             required: ['path'],
           },
         },
@@ -7255,6 +7854,30 @@
         }).then(function(r) { return r.json(); });
       }
 
+      function sandboxFsWrite(sb, path, content, signal) {
+        return fetch(agentEndpoint('/sandbox/fs/write'), {
+          method: 'POST',
+          headers: workerHeaders(),
+          body: JSON.stringify(withLegacyKey({
+            sandboxProvider: sb.provider || activeSandboxProvider(), sandboxKey: sandboxKey(),
+            sandboxId: sb.sandboxId, path: path, content: content,
+          })),
+          signal: signal,
+        }).then(function(r) { return r.json(); });
+      }
+
+      function sandboxFsRead(sb, path, signal) {
+        return fetch(agentEndpoint('/sandbox/fs/read'), {
+          method: 'POST',
+          headers: workerHeaders(),
+          body: JSON.stringify(withLegacyKey({
+            sandboxProvider: sb.provider || activeSandboxProvider(), sandboxKey: sandboxKey(),
+            sandboxId: sb.sandboxId, path: path,
+          })),
+          signal: signal,
+        }).then(function(r) { return r.json(); });
+      }
+
       function formatToolResult(data) {
         if (data.error) return 'Error: ' + (data.error.message || 'sandbox call failed');
         var out = '';
@@ -7276,16 +7899,27 @@
           } else if (call.name === 'run_bash') {
             data = await sandboxExec(sb, String(args.script || ''), 'bash', signal);
           } else if (call.name === 'write_file') {
-            // Routed through python so the path is never interpolated into a shell
-            // command; the worker already base64-wraps the whole snippet.
-            var wpath = JSON.stringify(String(args.path || ''));
-            var wbody = JSON.stringify(String(args.content || ''));
-            data = await sandboxExec(sb,
-              'import os,pathlib\np=' + wpath + '\nos.makedirs(os.path.dirname(p) or ".",exist_ok=True)\n' +
-              'pathlib.Path(p).write_text(' + wbody + ')\nprint("wrote",p,len(' + wbody + '),"bytes")', 'python', signal);
+            var wpath = String(args.path || '');
+            var wcontent = String(args.content || '');
+            if ((sb.provider || activeSandboxProvider()) === 'deepinfra') {
+              data = await sandboxFsWrite(sb, wpath, wcontent, signal);
+            } else {
+              // Routed through python so the path is never interpolated into a shell
+              // command; the worker already base64-wraps the whole snippet.
+              var wpathJson = JSON.stringify(wpath);
+              var wbodyJson = JSON.stringify(wcontent);
+              data = await sandboxExec(sb,
+                'import os,pathlib\np=' + wpathJson + '\nos.makedirs(os.path.dirname(p) or ".",exist_ok=True)\n' +
+                'pathlib.Path(p).write_text(' + wbodyJson + ')\nprint("wrote",p,len(' + wbodyJson + '),"bytes")', 'python', signal);
+            }
           } else if (call.name === 'read_file') {
-            var rpath = JSON.stringify(String(args.path || ''));
-            data = await sandboxExec(sb, 'import pathlib\nprint(pathlib.Path(' + rpath + ').read_text())', 'python', signal);
+            var rpath = String(args.path || '');
+            if ((sb.provider || activeSandboxProvider()) === 'deepinfra') {
+              data = await sandboxFsRead(sb, rpath, signal);
+            } else {
+              var rpathJson = JSON.stringify(rpath);
+              data = await sandboxExec(sb, 'import pathlib\nprint(pathlib.Path(' + rpathJson + ').read_text())', 'python', signal);
+            }
           } else {
             return 'Error: unknown tool "' + call.name + '"';
           }
@@ -7859,8 +8493,11 @@
           requestBody.messages = [{ role: 'system', content: AGENT_SYSTEM_PROMPT }].concat(requestBody.messages);
         }
 
-        if (settings.provider === 'custom') {
-          requestBody.baseURL = settings.customBaseURL || '';
+        var activeCustomProvider = getCustomProvider(settings.provider);
+        if (activeCustomProvider) {
+          requestBody.provider = 'custom';
+          requestBody.baseURL = activeCustomProvider.baseURL || '';
+          requestBody.apiFormat = activeCustomProvider.format === 'anthropic' ? 'anthropic' : 'openai';
         }
         if (settings.proxyKey) requestBody.proxyKey = settings.proxyKey;
 
@@ -8603,7 +9240,16 @@
       $('settingsNavBtn').addEventListener('click', openSettings);
       $('closeSettingsBtn').addEventListener('click', closeSettings);
       $('saveSettingsBtn').addEventListener('click', closeSettings);
-      $('resetSettingsBtn').addEventListener('click', resetSettings);
+      $('resetSettingsBtn').addEventListener('click', openResetConfirm);
+      $('resetConfirmCancelBtn').addEventListener('click', closeResetConfirm);
+      $('resetConfirmOkBtn').addEventListener('click', function() {
+        closeResetConfirm();
+        resetSettings();
+        showToast('Settings reset', 'info');
+      });
+      $('resetConfirmModal').addEventListener('click', function(e) {
+        if (e.target === $('resetConfirmModal')) closeResetConfirm();
+      });
       $('exportSettingsBtn').addEventListener('click', exportSettings);
       $('importSettingsBtn').addEventListener('click', importSettings);
 
@@ -8741,6 +9387,8 @@
         input.placeholder = meta.placeholder;
         showSecretField(input, stored, false);
         if ($('sandboxKeyToggleIcon')) $('sandboxKeyToggleIcon').innerHTML = ICONS.eye;
+        var note = $('sandboxKeyNote');
+        if (note) note.style.display = p === 'deepinfra' ? '' : 'none';
       }
 
       $('sandboxKeyToggle').addEventListener('click', function() {
@@ -8770,18 +9418,27 @@
       });
 
       $('apiKeyToggle').addEventListener('click', function() {
-        var stored = readSecretField($('settingApiKey'), settings.apiKeys[settings.provider] || settings.apiKey || '');
+        var stored = readSecretField($('settingApiKey'), storedProviderKey(settings.provider));
         toggleSecretVisibility($('settingApiKey'), stored, $('apiKeyToggleIcon'));
       });
 
-      $('addModelBtn').addEventListener('click', function() {
-        if (!settings.customModels) settings.customModels = [];
-        settings.customModels.push({ id: '', name: '', ctx: 8192 });
-        renderCustomModels();
+      $('addCustomProviderBtn').addEventListener('click', function() { openCustomProviderEditor(null); });
+      $('customProviderCancelBtn').addEventListener('click', closeCustomProviderEditor);
+      $('customProviderSaveBtn').addEventListener('click', saveCustomProviderFromEditor);
+      $('customProviderFetchModelsBtn').addEventListener('click', fetchCustomProviderModels);
+      $('customProviderAddModelBtn').addEventListener('click', function() {
+        if (!customProviderDraft) return;
+        customProviderDraft.models.push({ id: '', name: '', ctx: 8192 });
+        renderCustomProviderModelsEditor();
       });
-
-      $('settingCustomURL').addEventListener('input', function(e) {
-        settings.customBaseURL = e.target.value.trim();
+      $('customProviderFormatSegmented').addEventListener('click', function(e) {
+        var btn = e.target.closest('.segmented-btn');
+        if (!btn) return;
+        setCustomProviderFormat(btn.getAttribute('data-format'));
+      });
+      $('customProviderApiKeyToggle').addEventListener('click', function() {
+        var stored = readSecretField($('customProviderApiKey'), (customProviderDraft && customProviderDraft.apiKey) || '');
+        toggleSecretVisibility($('customProviderApiKey'), stored, $('customProviderApiKeyToggleIcon'));
       });
 
       // On phones the expanded panel is a bottom sheet, so it needs a backdrop
@@ -9225,11 +9882,12 @@
           currentSlashMatches.forEach(function(item, idx) {
             var el = document.createElement('div');
             el.className = 'slash-item' + (idx === slashSelectedIndex ? ' selected' : '');
+            var hintText = item.key === 'agent' ? (item.hint || '') : '';
             el.innerHTML = '<div class="slash-item-left">' +
               '<span class="slash-item-key">/' + escapeHtml(item.key) + '</span>' +
               '<span class="slash-item-label">' + escapeHtml(item.label) + '</span>' +
               '</div>' +
-              '<span class="slash-item-prompt">' + escapeHtml(item.hint || (item.prompt ? item.prompt : 'Activate mode')) + '</span>';
+              (hintText ? '<span class="slash-item-prompt">' + escapeHtml(hintText) + '</span>' : '');
             el.addEventListener('click', function(e) {
               e.stopPropagation();
               applySlashTemplate(item);
@@ -9384,6 +10042,7 @@
       bindSecretField($('settingApiKey'));
       bindSecretField($('settingSandboxKey'));
       bindSecretField($('settingTavilyKey'));
+      bindSecretField($('customProviderApiKey'));
       $('tavilyKeyToggle').addEventListener('click', function() {
         var stored = readSecretField($('settingTavilyKey'), settings.tavilyKey || '');
         toggleSecretVisibility($('settingTavilyKey'), stored, $('tavilyKeyToggleIcon'));
@@ -9551,6 +10210,7 @@
 
       document.addEventListener('keydown', function(e) {
         if (e.key === 'Escape') {
+          if ($('resetConfirmModal').classList.contains('open')) { closeResetConfirm(); return; }
           if ($('codePreviewModal').classList.contains('open')) { closeCodePreview(); return; }
           if (toastShowing) { dismissToast(); return; }
           if (settingsModal.classList.contains('open')) { closeSettings(); return; }

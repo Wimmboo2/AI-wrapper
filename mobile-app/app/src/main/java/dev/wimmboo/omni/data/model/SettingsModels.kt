@@ -2,6 +2,7 @@ package dev.wimmboo.omni.data.model
 
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
+import java.util.UUID
 
 @Immutable
 @Serializable
@@ -9,6 +10,16 @@ data class CustomModel(
     val id: String = "",
     val name: String = "",
     val ctx: Int = 8192,
+)
+
+@Immutable
+@Serializable
+data class CustomProvider(
+    val id: String = "",
+    val name: String = "",
+    val baseURL: String = "",
+    val format: String = "openai",
+    val models: List<CustomModel> = emptyList(),
 )
 
 @Immutable
@@ -46,6 +57,7 @@ data class OmniSettings(
     val proxyKey: String = "",
     val customBaseURL: String = "",
     val customModels: List<CustomModel> = emptyList(),
+    val customProviders: List<CustomProvider> = emptyList(),
     val customModelId: String = "",
     val customModelCtx: Int = 8192,
     val systemPrompt: String = "",
@@ -89,7 +101,29 @@ data class OmniSettings(
 
     fun thinkModelKey(): String = "$provider:${actualModelId()}"
 
+    fun customProvider(providerId: String = provider): CustomProvider? =
+        customProviders.firstOrNull { it.id == providerId }
+
+    fun providerDisplayName(providerId: String = provider): String {
+        customProvider(providerId)?.let { cp ->
+            return cp.name.ifBlank { providerId }
+        }
+        return OmniCatalog.getProviderDisplayName(providerId)
+    }
+
     fun availablePresetModels(providerId: String = provider): List<ModelPreset> {
+        val cp = customProvider(providerId)
+        if (cp != null) {
+            return cp.models.filter { it.id.isNotBlank() }.map {
+                ModelPreset(
+                    id = it.id,
+                    name = it.name.ifBlank { it.id },
+                    ctx = if (it.ctx > 0) it.ctx else 8192,
+                    effort = OmniCatalog.CUSTOM_DEFAULT_EFFORT,
+                    effortDefault = "medium",
+                )
+            }
+        }
         if (providerId == "custom") {
             return customModels.filter { it.id.isNotBlank() }.map {
                 ModelPreset(
@@ -105,7 +139,7 @@ data class OmniSettings(
     }
 
     fun customModelsForCurrentProvider(): List<ModelPreset> {
-        if (provider == "custom") return availablePresetModels("custom")
+        if (customProvider() != null) return availablePresetModels(provider)
         return quickCustomModels.filter { it.provider == provider && it.id.isNotBlank() }.map {
             ModelPreset(
                 id = it.id,
@@ -118,8 +152,8 @@ data class OmniSettings(
     }
 
     fun allModelsForComposer(): List<ModelPreset> {
+        if (customProvider() != null) return availablePresetModels(provider)
         val presets = availablePresetModels(provider)
-        if (provider == "custom") return presets
         return presets + customModelsForCurrentProvider()
     }
 
@@ -144,7 +178,7 @@ data class OmniSettings(
         if (m != null && !m.effort.isNullOrEmpty()) return m.effort
         val pCfg = OmniCatalog.getProviderConfig(provider)
         if (pCfg != null && !pCfg.effort.isNullOrEmpty()) return pCfg.effort
-        if (provider == "custom") return OmniCatalog.CUSTOM_DEFAULT_EFFORT
+        if (customProvider() != null || provider == "custom") return OmniCatalog.CUSTOM_DEFAULT_EFFORT
         return null
     }
 
@@ -171,13 +205,25 @@ data class OmniSettings(
     }
 
     fun normalized(): OmniSettings {
+        var nextCustomProviders = normalizeCustomProviders(customProviders)
+        if ((provider == "custom" || (nextCustomProviders.isEmpty() && (customBaseURL.isNotBlank() || customModels.isNotEmpty()))) &&
+            nextCustomProviders.none { it.id == "custom" }
+        ) {
+            nextCustomProviders = nextCustomProviders + CustomProvider(
+                id = "custom",
+                name = "Custom",
+                baseURL = customBaseURL.trim(),
+                format = "openai",
+                models = normalizeCustomModels(customModels),
+            )
+        }
         var nextProvider = provider.ifBlank { "openai" }
         var nextModel = model
         if (nextProvider == "cerebras" || nextProvider == "groq") {
             nextProvider = "openai"
             nextModel = OmniCatalog.DEFAULT_MODEL_ID
         }
-        if (!OmniCatalog.PROVIDERS.containsKey(nextProvider)) {
+        if (!OmniCatalog.PROVIDERS.containsKey(nextProvider) && nextCustomProviders.none { it.id == nextProvider }) {
             nextProvider = "openai"
             nextModel = OmniCatalog.DEFAULT_MODEL_ID
         }
@@ -202,6 +248,7 @@ data class OmniSettings(
             searchDepth = nextSearchDepth,
             sandboxProvider = nextSandboxProvider,
             promptTemplates = nextTemplates,
+            customProviders = nextCustomProviders,
             agentMaxSteps = agentMaxSteps.coerceIn(1, 25),
             agentSandboxTimeout = agentSandboxTimeout.coerceIn(30, 300),
             customModelCtx = if (customModelCtx > 0) customModelCtx else 8192,
@@ -229,11 +276,45 @@ data class OmniSettings(
         private val VALID_SEARCH_MODES = setOf("auto", "on", "off")
         private val VALID_SEARCH_DEPTHS = setOf("auto", "basic", "advanced")
 
+        private fun normalizeCustomModels(list: List<CustomModel>): List<CustomModel> {
+            val out = ArrayList<CustomModel>(list.size)
+            val seen = HashSet<String>()
+            for (m in list) {
+                val id = m.id.trim()
+                if (id.isEmpty() || !seen.add(id)) continue
+                val name = m.name.trim().ifEmpty { id }
+                val ctx = if (m.ctx > 0) m.ctx else 8192
+                out += CustomModel(id = id, name = name, ctx = ctx)
+            }
+            return out
+        }
+
+        private fun normalizeCustomProviders(list: List<CustomProvider>): List<CustomProvider> {
+            val out = ArrayList<CustomProvider>(list.size)
+            val seen = HashSet<String>()
+            for (p in list) {
+                val id = p.id.trim().ifEmpty { "custom_" + UUID.randomUUID().toString().replace("-", "").take(10) }
+                if (!seen.add(id)) continue
+                out += CustomProvider(
+                    id = id,
+                    name = p.name.trim().ifEmpty { "Custom provider" },
+                    baseURL = p.baseURL.trim().trimEnd('/'),
+                    format = if (p.format.trim().lowercase() == "anthropic") "anthropic" else "openai",
+                    models = normalizeCustomModels(p.models),
+                )
+            }
+            return out
+        }
+
         private fun ensureSearchTemplate(list: List<PromptTemplate>): List<PromptTemplate> {
-            if (list.any { it.key == "search" }) return list
-            val searchTpl = OmniCatalog.DEFAULT_TEMPLATES.firstOrNull { it.key == "search" } ?: return list
-            val out = list.toMutableList()
-            val idx = out.indexOfFirst { it.key == "web" }.let { if (it >= 0) it else 0 }
+            val cleaned = list
+                .filter { !it.key.equals("web", ignoreCase = true) }
+                .map { if (it.key.equals("search", ignoreCase = true) && it.hint != null) it.copy(hint = null) else it }
+            if (cleaned.any { it.key == "search" }) return cleaned
+            val searchTpl = OmniCatalog.DEFAULT_TEMPLATES.firstOrNull { it.key == "search" } ?: return cleaned
+            val out = cleaned.toMutableList()
+            val codeIdx = out.indexOfFirst { it.key == "code" }
+            val idx = if (codeIdx >= 0) codeIdx + 1 else 0
             out.add(idx, searchTpl)
             return out
         }

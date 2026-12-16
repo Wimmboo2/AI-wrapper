@@ -427,6 +427,95 @@ function isSafeCustomURL(raw) {
   return !isBlockedHost(u.hostname);
 }
 
+// Accept either a base URL (https://host/v1) or a full endpoint, then build the
+// concrete chat/messages URL for the selected API format.
+function resolveCustomChatURL(baseURL, format) {
+  let raw = String(baseURL || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  if (format === 'anthropic') {
+    if (/\/messages$/i.test(raw)) return raw;
+    if (/\/v1$/i.test(raw)) return raw + '/messages';
+    return raw + '/v1/messages';
+  }
+  if (/\/chat\/completions$/i.test(raw)) return raw;
+  return raw + '/chat/completions';
+}
+
+function resolveCustomModelsURL(baseURL, format) {
+  let raw = String(baseURL || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  if (format === 'anthropic') {
+    if (/\/models$/i.test(raw)) return raw;
+    if (/\/messages$/i.test(raw)) raw = raw.replace(/\/messages$/i, '');
+    if (/\/v1$/i.test(raw)) return raw + '/models';
+    return raw + '/v1/models';
+  }
+  if (/\/models$/i.test(raw)) return raw;
+  if (/\/chat\/completions$/i.test(raw)) raw = raw.replace(/\/chat\/completions$/i, '');
+  return raw + '/models';
+}
+
+async function handleCustomModels(body, corsOrigin) {
+  const reply = (data, status) => jsonResponse(data, status, corsOrigin);
+  const baseURL = typeof body.baseURL === 'string' ? body.baseURL.trim() : '';
+  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  const format = body.format === 'anthropic' ? 'anthropic' : 'openai';
+  if (!baseURL) return reply({ error: { message: 'Missing base URL for custom provider' } }, 400);
+  const url = resolveCustomModelsURL(baseURL, format);
+  if (!isSafeCustomURL(url)) {
+    return reply({ error: { message: 'Custom base URL must be https and must not point at a private, link-local, or reserved address' } }, 400);
+  }
+  if (!apiKey) return reply({ error: { message: 'Missing API key for custom provider' } }, 400);
+  const headers = { Accept: 'application/json' };
+  if (format === 'anthropic') {
+    headers['x-api-key'] = apiKey;
+    headers['anthropic-version'] = '2023-06-01';
+  } else {
+    headers['Authorization'] = 'Bearer ' + apiKey;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(url, { method: 'GET', headers, redirect: 'manual', signal: controller.signal });
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      return reply({ error: { message: 'Custom base URL must not redirect' } }, 400);
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      return reply({ error: { message: publicProviderError(res.status, errText, 'Could not fetch models') } }, 502);
+    }
+    let data;
+    try { data = await res.json(); } catch (_) {
+      return reply({ error: { message: 'The provider returned unreadable model list JSON' } }, 502);
+    }
+    const arr = Array.isArray(data) ? data : (Array.isArray(data.data) ? data.data : (Array.isArray(data.models) ? data.models : []));
+    const models = [];
+    const seen = new Set();
+    for (const item of arr) {
+      if (!item) continue;
+      let id = '';
+      let name = '';
+      if (typeof item === 'string') {
+        id = item;
+      } else if (typeof item === 'object') {
+        id = typeof item.id === 'string' ? item.id : (typeof item.name === 'string' ? item.name : '');
+        name = typeof item.display_name === 'string' ? item.display_name : (typeof item.name === 'string' ? item.name : '');
+      }
+      id = id.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      models.push({ id, name: (name || id).trim() });
+      if (models.length >= 500) break;
+    }
+    return reply({ models }, 200);
+  } catch (e) {
+    if (e && e.name === 'AbortError') return reply({ error: { message: 'Fetching models timed out' } }, 504);
+    return reply({ error: { message: 'Could not fetch models: ' + ((e && e.message) || 'network error') } }, 502);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Client tools arrive as JSON Schema function declarations:
 //   [{ name, description, parameters }]
 // Each provider wants that in a different wrapper. Validation is deliberately
@@ -1111,17 +1200,26 @@ async function streamOpenAICompatible(url, apiKey, requestBody, encoder, writer,
   await finishOpenAI();
 }
 
-async function streamAnthropic(apiKey, requestBody, encoder, writer) {
-  const response = await fetch(PROVIDER_URLS.anthropic, {
+async function streamAnthropic(apiKey, requestBody, encoder, writer, url, redirectMode) {
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+  };
+  if (!url || url === PROVIDER_URLS.anthropic) {
+    headers['anthropic-beta'] = 'output-128k-2025-02-19';
+  }
+  const response = await fetch(url || PROVIDER_URLS.anthropic, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-beta': 'output-128k-2025-02-19',
-    },
+    headers,
     body: JSON.stringify(requestBody),
+    redirect: redirectMode === 'manual' ? 'manual' : 'follow',
   });
+
+  if (redirectMode === 'manual' && (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400))) {
+    await writer.write(encoder.encode(JSON.stringify({ error: { message: 'Custom base URL must not redirect' } }) + '\n'));
+    return;
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => response.statusText);
@@ -1501,8 +1599,11 @@ async function streamGoogle(model, apiKey, requestBody, encoder, writer, collect
 // "process.Process" Connect service. E2B create moved to POST /v2/sandboxes;
 // kill and timeout stay on the v1 routes. Verified against api.e2b.app's
 // OpenAPI spec (post /v2/sandboxes) and novita-sandbox 2.1.1.
+// DeepInfra Sandboxes is a separate HTTP API (Bearer auth, REST exec + NDJSON,
+// /fs/content for /workspace files, stop/start/delete lifecycle).
 const SANDBOX_PROVIDERS = {
   e2b: {
+    kind: 'e2b',
     label: 'E2B',
     api: 'https://api.e2b.app',
     createPath: '/v2/sandboxes',
@@ -1511,11 +1612,21 @@ const SANDBOX_PROVIDERS = {
     domainRe: /^([a-z0-9-]+\.)*e2b(-[a-z0-9]+)?\.(app|dev)$/,
   },
   novita: {
+    kind: 'e2b',
     label: 'Novita',
     api: 'https://api.us-phx-1.sandbox.novita.ai',
     createPath: '/sandboxes',
     defaultDomain: 'us-phx-1.sandbox.novita.ai',
     domainRe: /^([a-z0-9-]+\.)*sandbox\.novita\.ai$/,
+  },
+  deepinfra: {
+    kind: 'deepinfra',
+    label: 'DeepInfra Sandboxes',
+    api: 'https://api.deepinfra.com/v1/sandboxes',
+    defaultDomain: '',
+    domainRe: /^$/,
+    plans: ['nano', 'small', 'medium', 'large'],
+    defaultPlan: 'small',
   },
 };
 
@@ -1528,6 +1639,8 @@ const SANDBOX_MAX_TIMEOUT = 300;
 const SANDBOX_DEFAULT_TIMEOUT = 120;
 const EXEC_MAX_MS = 60000;
 const OUTPUT_CAP = 32768;
+const DEEPINFRA_CREATE_TIMEOUT_MS = 20000;
+const DEEPINFRA_FS_MAX_BYTES = 100 * 1024 * 1024;
 // A single argv element longer than MAX_ARG_STRLEN (128 KiB) is rejected by
 // the kernel before the shell runs. The inline command is that element, so
 // a large script is uploaded and the command line only names the file.
@@ -1655,6 +1768,282 @@ async function sandboxCreate(prov, key, timeoutSec, template) {
   };
 }
 
+function deepinfraErrorText(status, raw) {
+  const code = Number(status) || 0;
+  if (code === 401) return 'DeepInfra rejected the API key. Check it in Settings.';
+  if (code === 402) return 'DeepInfra account is suspended or out of balance. Check your DeepInfra billing/account.';
+  if (code === 403) return "DeepInfra API key is missing the 'compute:sandbox' scope. Enable that scope on the key in the DeepInfra dashboard (Keys) or use an unrestricted key.";
+  if (code === 404) return 'DeepInfra sandbox was not found (it may have expired).';
+  if (code === 409) return 'DeepInfra sandbox is in the wrong state for this operation.';
+  if (code === 413) return "File exceeds DeepInfra's 100 MiB transfer limit.";
+  if (code === 429) return 'DeepInfra active sandbox limit reached (up to 50). Stop or delete unused sandboxes and try again.';
+  if (code === 503) return 'DeepInfra sandbox capacity is temporarily unavailable. Try again in a moment.';
+  if (code === 400) return 'DeepInfra rejected the sandbox request.';
+  if (code >= 500) return 'DeepInfra sandboxes are temporarily unavailable. Try again in a moment.';
+  const detail = shortProviderDetail(raw);
+  return detail || ('DeepInfra sandbox request failed (HTTP ' + code + ').');
+}
+
+function validDeepinfraPath(path) {
+  if (typeof path !== 'string' || !path.startsWith('/workspace/') || path.length <= '/workspace/'.length) return false;
+  if (path.indexOf('\u0000') !== -1) return false;
+  return path.split('/').indexOf('..') === -1;
+}
+
+async function deepinfraWaitRunning(prov, key, sandboxId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  let lastState = '';
+  while (Date.now() < deadline) {
+    let res;
+    let text;
+    try {
+      res = await fetch(prov.api + '/' + encodeURIComponent(sandboxId), {
+        headers: { Authorization: 'Bearer ' + key },
+      });
+      text = await res.text();
+    } catch (e) {
+      return { error: 'Could not reach DeepInfra Sandboxes: ' + ((e && e.message) || 'network error') };
+    }
+    if (!res.ok) return { error: deepinfraErrorText(res.status, text) };
+    let data = {};
+    try { data = JSON.parse(text); } catch (_) { return { error: 'DeepInfra returned unreadable sandbox status JSON' }; }
+    lastState = data && data.state ? String(data.state) : '';
+    if (lastState === 'running') return { ok: true, data };
+    if (lastState === 'failed') {
+      return { error: 'DeepInfra sandbox failed to start' + (data.fail_reason ? ': ' + data.fail_reason : '') };
+    }
+    if (lastState === 'deleted') return { error: 'DeepInfra sandbox was deleted before it started' };
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return {
+    error: 'DeepInfra sandbox did not reach running state within ' + Math.round(timeoutMs / 1000) + 's' +
+      (lastState ? ' (last state: ' + lastState + ')' : ''),
+  };
+}
+
+async function deepinfraCreate(prov, key, timeoutSec, requestedPlan) {
+  const plan = prov.plans.indexOf(requestedPlan) !== -1 ? requestedPlan : prov.defaultPlan;
+  const idle = Math.min(Math.max(Number(timeoutSec) || 600, 60), 3600);
+  let res;
+  let text;
+  try {
+    res = await fetch(prov.api, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ plan, timeout_seconds: idle }),
+    });
+    text = await res.text();
+  } catch (e) {
+    return { error: 'Could not reach DeepInfra Sandboxes: ' + ((e && e.message) || 'network error') };
+  }
+  if (!res.ok) return { error: deepinfraErrorText(res.status, text) };
+  let data = {};
+  try { data = JSON.parse(text); } catch (_) { return { error: 'DeepInfra returned unreadable JSON on create' }; }
+  const sandboxId = data && typeof data.sandbox_id === 'string' ? data.sandbox_id : '';
+  if (!validSandboxId(sandboxId)) return { error: 'DeepInfra returned no usable sandbox id' };
+  const waited = await deepinfraWaitRunning(prov, key, sandboxId, DEEPINFRA_CREATE_TIMEOUT_MS);
+  if (waited.error) {
+    // The sandbox was created but never became usable. Delete it so a timed-out
+    // start does not keep billing or count against the active-sandbox limit.
+    try {
+      await fetch(prov.api + '/' + encodeURIComponent(sandboxId), {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + key },
+      });
+    } catch (_) { /* best-effort cleanup */ }
+    return { error: waited.error };
+  }
+  return { sandboxId, domain: '', token: '' };
+}
+
+async function deepinfraLifecycle(prov, key, sandboxId, action) {
+  const suffix = action === 'stop' ? '/stop' : action === 'start' ? '/start' : '';
+  const method = action === 'delete' ? 'DELETE' : 'POST';
+  try {
+    const res = await fetch(prov.api + '/' + encodeURIComponent(sandboxId) + suffix, {
+      method,
+      headers: { Authorization: 'Bearer ' + key },
+    });
+    const text = await res.text().catch(() => '');
+    if (!res.ok) return { ok: false, status: res.status, error: deepinfraErrorText(res.status, text) };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, status: 502, error: 'Could not reach DeepInfra Sandboxes: ' + ((e && e.message) || 'network error') };
+  }
+}
+
+async function deepinfraWriteFile(prov, key, sandboxId, path, content, signal) {
+  if (!validDeepinfraPath(path)) {
+    return { ok: false, status: 400, error: 'DeepInfra sandbox files must be under /workspace/' };
+  }
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  if (bytes.length > DEEPINFRA_FS_MAX_BYTES) {
+    return { ok: false, status: 413, error: "File exceeds DeepInfra's 100 MiB limit" };
+  }
+  try {
+    const res = await fetch(prov.api + '/' + encodeURIComponent(sandboxId) + '/fs/content?path=' + encodeURIComponent(path), {
+      method: 'PUT',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/octet-stream' },
+      body: bytes,
+      signal,
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      return { ok: false, status: res.status, error: deepinfraErrorText(res.status, errText) };
+    }
+    return { ok: true, bytes: bytes.length };
+  } catch (e) {
+    return { ok: false, status: 502, error: 'DeepInfra file upload failed: ' + ((e && e.message) || 'network error') };
+  }
+}
+
+async function deepinfraReadFile(prov, key, sandboxId, path, signal) {
+  if (!validDeepinfraPath(path)) {
+    return { ok: false, status: 400, error: 'DeepInfra sandbox files must be under /workspace/' };
+  }
+  try {
+    const res = await fetch(prov.api + '/' + encodeURIComponent(sandboxId) + '/fs/content?path=' + encodeURIComponent(path), {
+      headers: { Authorization: 'Bearer ' + key },
+      signal,
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => res.statusText);
+      return { ok: false, status: res.status, error: deepinfraErrorText(res.status, errText) };
+    }
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > DEEPINFRA_FS_MAX_BYTES) {
+      return { ok: false, status: 413, error: "File exceeds DeepInfra's 100 MiB limit" };
+    }
+    const bytes = new Uint8Array(buf);
+    const truncated = bytes.length > OUTPUT_CAP;
+    const slice = truncated ? bytes.subarray(0, OUTPUT_CAP) : bytes;
+    return { ok: true, text: utf8(slice), truncated, bytes: bytes.length };
+  } catch (e) {
+    return { ok: false, status: 502, error: 'DeepInfra file read failed: ' + ((e && e.message) || 'network error') };
+  }
+}
+
+async function deepinfraExec(prov, key, sandboxId, code, language, timeoutMs) {
+  const encoded = btoa(unescape(encodeURIComponent(code)));
+  const file = language === 'bash' ? '/workspace/omni_run.sh' : '/workspace/omni_run.py';
+  const runner = language === 'bash' ? 'bash' : 'python3';
+  const inline = 'echo ' + encoded + ' | base64 -d > ' + file + ' && ' + runner + ' ' + file;
+  const started = Date.now();
+  let stdout = '';
+  let stderr = '';
+  let stdoutTruncated = false;
+  let stderrTruncated = false;
+  let exitCode = null;
+  let terminalError = '';
+  let sawTerminal = false;
+  const appendOut = (kind, text) => {
+    if (!text) return;
+    if (kind === 'stdout') {
+      if (stdout.length >= OUTPUT_CAP) { stdoutTruncated = true; return; }
+      const room = OUTPUT_CAP - stdout.length;
+      if (text.length > room) { stdout += text.slice(0, room); stdoutTruncated = true; }
+      else stdout += text;
+    } else {
+      if (stderr.length >= OUTPUT_CAP) { stderrTruncated = true; return; }
+      const room = OUTPUT_CAP - stderr.length;
+      if (text.length > room) { stderr += text.slice(0, room); stderrTruncated = true; }
+      else stderr += text;
+    }
+  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs || EXEC_MAX_MS, EXEC_MAX_MS));
+  try {
+    let command = inline;
+    if (inline.length > SANDBOX_INLINE_ARG_MAX) {
+      const uploaded = await deepinfraWriteFile(prov, key, sandboxId, file, code, controller.signal);
+      if (!uploaded.ok) {
+        clearTimeout(timer);
+        return { error: { message: uploaded.error || 'Could not upload script to DeepInfra sandbox' }, status: uploaded.status || 502 };
+      }
+      command = runner + ' ' + file;
+    }
+    const res = await fetch(prov.api + '/' + encodeURIComponent(sandboxId) + '/exec', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: ['bash', '-c', command], timeout_seconds: 60 }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      clearTimeout(timer);
+      const errText = await res.text().catch(() => res.statusText);
+      return { error: { message: deepinfraErrorText(res.status, errText) }, status: 502 };
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const handleLine = (line) => {
+      const trimmed = String(line || '').trim();
+      if (!trimmed) return;
+      let obj;
+      try { obj = JSON.parse(trimmed); } catch (_) { return; }
+      if (!obj || typeof obj !== 'object') return;
+      if (typeof obj.stdout === 'string') appendOut('stdout', obj.stdout);
+      if (typeof obj.stderr === 'string') appendOut('stderr', obj.stderr);
+      if (typeof obj.returncode === 'number') { exitCode = obj.returncode; sawTerminal = true; }
+      if (typeof obj.error === 'string' && obj.error) { terminalError = obj.error; sawTerminal = true; }
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) handleLine(line);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleLine(buffer);
+  } catch (e) {
+    clearTimeout(timer);
+    const aborted = e && e.name === 'AbortError';
+    return {
+      ok: false,
+      stdout,
+      stderr: stderr + (aborted ? '\n[timed out]' : '\n' + ((e && e.message) || 'DeepInfra exec failed')),
+      exit_code: null,
+      timed_out: aborted,
+      truncated: stdoutTruncated || stderrTruncated,
+      duration_ms: Date.now() - started,
+    };
+  }
+  clearTimeout(timer);
+  if (terminalError) {
+    const timedOut = /timeout|timed out/i.test(terminalError);
+    return {
+      ok: false,
+      stdout,
+      stderr: stderr + (stderr ? '\n' : '') + '[error] ' + terminalError,
+      exit_code: null,
+      timed_out: timedOut,
+      truncated: stdoutTruncated || stderrTruncated,
+      duration_ms: Date.now() - started,
+    };
+  }
+  if (!sawTerminal || exitCode === null) {
+    return {
+      ok: false,
+      stdout,
+      stderr: stderr + (stderr ? '\n' : '') + '[error] DeepInfra exec stream ended without a return code',
+      exit_code: null,
+      timed_out: false,
+      truncated: stdoutTruncated || stderrTruncated,
+      duration_ms: Date.now() - started,
+    };
+  }
+  return {
+    ok: exitCode === 0,
+    stdout,
+    stderr,
+    exit_code: exitCode,
+    truncated: stdoutTruncated || stderrTruncated,
+    duration_ms: Date.now() - started,
+  };
+}
+
 async function handleSandbox(path, body, corsOrigin) {
   const reply = (data, status) => jsonResponse(data, status, corsOrigin);
   const prov = sandboxProvider(body.sandboxProvider);
@@ -1665,7 +2054,9 @@ async function handleSandbox(path, body, corsOrigin) {
   }
 
   if (path === '/sandbox/create') {
-    const made = await sandboxCreate(prov, key, body.timeoutSec, body.template);
+    const made = prov.kind === 'deepinfra'
+      ? await deepinfraCreate(prov, key, body.timeoutSec, body.plan)
+      : await sandboxCreate(prov, key, body.timeoutSec, body.template);
     if (made.error) return reply({ error: { message: made.error } }, 502);
     return reply(Object.assign({ provider: body.sandboxProvider || 'e2b' }, made), 200);
   }
@@ -1674,18 +2065,37 @@ async function handleSandbox(path, body, corsOrigin) {
   if (!validSandboxId(sandboxId)) {
     return reply({ error: { message: 'Invalid sandbox id' } }, 400);
   }
-  if (body.domain && !validDomain(body.domain, prov)) {
+  if (body.domain && prov.kind !== 'deepinfra' && !validDomain(body.domain, prov)) {
     return reply({ error: { message: 'Invalid sandbox domain for ' + prov.label } }, 400);
   }
 
   if (path === '/sandbox/kill') {
-    try {
-      await fetch(prov.api + '/sandboxes/' + sandboxId, { method: 'DELETE', headers: { 'X-API-Key': key } });
-    } catch (e) { console.error('SANDBOX KILL FAILED:', e.message); }
+    if (prov.kind === 'deepinfra') {
+      await deepinfraLifecycle(prov, key, sandboxId, 'delete');
+    } else {
+      try {
+        await fetch(prov.api + '/sandboxes/' + sandboxId, { method: 'DELETE', headers: { 'X-API-Key': key } });
+      } catch (e) { console.error('SANDBOX KILL FAILED:', e.message); }
+    }
     return reply({ ok: true }, 200);
   }
 
   if (path === '/sandbox/keepalive') {
+    if (prov.kind === 'deepinfra') {
+      try {
+        const res = await fetch(prov.api + '/' + encodeURIComponent(sandboxId), {
+          headers: { Authorization: 'Bearer ' + key },
+        });
+        const text = await res.text().catch(() => '');
+        if (!res.ok) return reply({ ok: false, status: res.status }, 200);
+        let data = {};
+        try { data = JSON.parse(text); } catch (_) { data = {}; }
+        const state = data && data.state ? String(data.state) : '';
+        return reply({ ok: state === 'running', state: state }, 200);
+      } catch (e) {
+        return reply({ ok: false, error: e.message }, 200);
+      }
+    }
     const secs = Math.min(Math.max(body.timeoutSec || SANDBOX_DEFAULT_TIMEOUT, 30), SANDBOX_MAX_TIMEOUT);
     try {
       const res = await fetch(prov.api + '/sandboxes/' + sandboxId + '/timeout', {
@@ -1702,10 +2112,46 @@ async function handleSandbox(path, body, corsOrigin) {
     return reply({ ok: true, timeout: secs }, 200);
   }
 
+  if (path === '/sandbox/stop' || path === '/sandbox/start') {
+    if (prov.kind !== 'deepinfra') {
+      return reply({ error: { message: 'Stop/start is only supported for DeepInfra sandboxes' } }, 400);
+    }
+    const action = path === '/sandbox/stop' ? 'stop' : 'start';
+    const result = await deepinfraLifecycle(prov, key, sandboxId, action);
+    if (!result.ok) return reply({ error: { message: result.error } }, 502);
+    return reply({ ok: true }, 200);
+  }
+
+  if (path === '/sandbox/fs/write') {
+    if (prov.kind !== 'deepinfra') {
+      return reply({ error: { message: 'File API is only available for DeepInfra sandboxes' } }, 400);
+    }
+    const fsPath = typeof body.path === 'string' ? body.path : '';
+    const content = typeof body.content === 'string' ? body.content : '';
+    const written = await deepinfraWriteFile(prov, key, sandboxId, fsPath, content);
+    if (!written.ok) return reply({ error: { message: written.error } }, written.status || 502);
+    return reply({ ok: true, stdout: 'wrote ' + fsPath + ' ' + written.bytes + ' bytes' }, 200);
+  }
+
+  if (path === '/sandbox/fs/read') {
+    if (prov.kind !== 'deepinfra') {
+      return reply({ error: { message: 'File API is only available for DeepInfra sandboxes' } }, 400);
+    }
+    const fsPath = typeof body.path === 'string' ? body.path : '';
+    const read = await deepinfraReadFile(prov, key, sandboxId, fsPath);
+    if (!read.ok) return reply({ error: { message: read.error } }, read.status || 502);
+    return reply({ ok: true, stdout: read.text, truncated: read.truncated, bytes: read.bytes }, 200);
+  }
+
   if (path === '/sandbox/exec') {
     const code = typeof body.code === 'string' ? body.code : '';
     if (!code) return reply({ error: { message: 'Missing code' } }, 400);
     const language = body.language === 'bash' ? 'bash' : 'python';
+    if (prov.kind === 'deepinfra') {
+      const result = await deepinfraExec(prov, key, sandboxId, code, language, body.timeoutMs);
+      if (result.error) return reply({ error: result.error }, result.status || 502);
+      return reply(result, 200);
+    }
 
     // Short scripts are base64'd onto the command line so quotes and newlines
     // never need shell quoting. A long script would exceed the kernel's
@@ -1856,6 +2302,9 @@ export default {
     // Every POST used to fall through to the chat proxy regardless of path, so
     // sandbox routes have to be dispatched before that fallback is reached.
     const postPath = new URL(request.url).pathname;
+    if (postPath === '/custom/models') {
+      return handleCustomModels(body, auth.corsOrigin);
+    }
     if (postPath.indexOf('/sandbox/') === 0) {
       return handleSandbox(postPath, body, auth.corsOrigin);
     }
@@ -2295,12 +2744,20 @@ export default {
               await writer.write(encoder.encode(JSON.stringify({ error: { message: 'Missing base URL for custom provider' } }) + '\n'));
               break;
             }
-            if (!isSafeCustomURL(baseURL)) {
+            const customFormat = body.apiFormat === 'anthropic' ? 'anthropic' : 'openai';
+            const endpoint = resolveCustomChatURL(baseURL, customFormat);
+            if (!isSafeCustomURL(endpoint)) {
               await writer.write(encoder.encode(JSON.stringify({ error: { message: 'Custom base URL must be https and must not point at a private, link-local, or reserved address' } }) + '\n'));
               break;
             }
-            const reqBody = buildOpenAIRequest(model, safeMessages, temp, maxOut, effortTier, agentTools, wantStream);
-            await streamOpenAICompatible(baseURL, apiKey, reqBody, encoder, writer, false, 'manual');
+            if (customFormat === 'anthropic') {
+              const effortBudget = ANTHROPIC_EFFORT_BUDGET[effortTier] || null;
+              const reqBody = buildAnthropicRequest(model, safeMessages, temp, maxOut, effortBudget, null, agentTools, wantStream);
+              await streamAnthropic(apiKey, reqBody, encoder, writer, endpoint, 'manual');
+            } else {
+              const reqBody = buildOpenAIRequest(model, safeMessages, temp, maxOut, effortTier, agentTools, wantStream);
+              await streamOpenAICompatible(endpoint, apiKey, reqBody, encoder, writer, false, 'manual');
+            }
             break;
           }
           default:

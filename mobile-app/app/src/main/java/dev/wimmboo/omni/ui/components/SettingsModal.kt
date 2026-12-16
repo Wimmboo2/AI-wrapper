@@ -51,11 +51,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.wimmboo.omni.data.model.CustomModel
+import dev.wimmboo.omni.data.model.CustomProvider
 import dev.wimmboo.omni.data.model.OmniCatalog
 import dev.wimmboo.omni.data.model.OmniSettings
 import dev.wimmboo.omni.domain.MetricsCalculator
@@ -64,9 +66,10 @@ import dev.wimmboo.omni.ui.theme.InterFontFamily
 import dev.wimmboo.omni.ui.theme.JetBrainsMonoFontFamily
 import dev.wimmboo.omni.ui.theme.OmniTheme
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
 
-private val SANDBOX_PROVIDER_OPTIONS = listOf("e2b" to "E2B", "novita" to "Novita")
+private val SANDBOX_PROVIDER_OPTIONS = listOf("e2b" to "E2B", "novita" to "Novita", "deepinfra" to "DeepInfra")
 private val SEARCH_MODE_OPTIONS = listOf("auto" to "Auto", "on" to "On", "off" to "Off")
 private val SEARCH_BACKEND_OPTIONS = listOf("auto" to "Auto", "tavily" to "Tavily")
 private val SEARCH_DEPTH_OPTIONS = listOf("auto" to "Auto", "basic" to "Basic", "advanced" to "Advanced")
@@ -81,18 +84,38 @@ fun SettingsModal(
     onImportSettingsClick: () -> Unit,
     onConfirmImport: () -> Unit,
     onCancelImport: () -> Unit,
+    onFetchCustomModels: (
+        baseURL: String,
+        apiKey: String,
+        format: String,
+        onResult: (models: List<CustomModel>?, error: String?) -> Unit,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     val colors = OmniTheme.colors
     var draft by remember(settings) { mutableStateOf(settings) }
     var showProviderPicker by remember { mutableStateOf(false) }
     var showEffortSheet by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     var proxyKeyVisible by remember { mutableStateOf(false) }
     var apiKeyVisible by remember { mutableStateOf(false) }
     var sandboxKeyVisible by remember { mutableStateOf(false) }
     var tavilyKeyVisible by remember { mutableStateOf(false) }
 
+    var showCustomProviderEditor by remember { mutableStateOf(false) }
+    var editingCustomProviderId by remember { mutableStateOf<String?>(null) }
+    var cpName by remember { mutableStateOf("") }
+    var cpBaseURL by remember { mutableStateOf("") }
+    var cpKey by remember { mutableStateOf("") }
+    var cpFormat by remember { mutableStateOf("openai") }
+    var cpModels by remember { mutableStateOf<List<CustomModel>>(emptyList()) }
+    var cpKeyVisible by remember { mutableStateOf(false) }
+    var cpFetching by remember { mutableStateOf(false) }
+    var cpStatus by remember { mutableStateOf<String?>(null) }
+    var cpStatusIsError by remember { mutableStateOf(false) }
+
     val providerCfg = OmniCatalog.getProviderConfig(draft.provider)
+    val activeCustomProvider = draft.customProvider()
     val sandboxProvId = draft.activeSandboxProviderId()
     val sandboxMeta = OmniCatalog.SANDBOX_PROVIDERS[sandboxProvId] ?: OmniCatalog.SANDBOX_PROVIDERS["e2b"]!!
     val effortTiers = remember(
@@ -100,6 +123,7 @@ fun SettingsModal(
         draft.model,
         draft.customModelId,
         draft.customModels,
+        draft.customProviders,
         draft.quickCustomModels,
     ) { draft.effortTiers() }
 
@@ -181,6 +205,14 @@ fun SettingsModal(
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(top = 5.dp, start = 2.dp),
                             )
+                        } else if (activeCustomProvider != null && activeCustomProvider.baseURL.isNotBlank()) {
+                            Text(
+                                text = "${activeCustomProvider.name} API: ${activeCustomProvider.baseURL}",
+                                color = colors.textMuted,
+                                fontFamily = InterFontFamily,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 5.dp, start = 2.dp),
+                            )
                         }
                     }
 
@@ -228,7 +260,7 @@ fun SettingsModal(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = OmniCatalog.getProviderDisplayName(draft.provider),
+                                text = draft.providerDisplayName(),
                                 color = colors.text,
                                 fontFamily = InterFontFamily,
                                 fontSize = 13.sp,
@@ -262,99 +294,110 @@ fun SettingsModal(
                         )
                     }
 
-                    // 6. Custom provider section
-                    if (draft.provider == "custom") {
-                        SettingGroup(
-                            label = "Base URL",
-                            description = "OpenAI-compatible endpoint URL.",
-                        ) {
-                            SettingTextField(
-                                value = draft.customBaseURL,
-                                onValueChange = { draft = draft.copy(customBaseURL = it) },
-                                placeholder = "https://api.openai.com/v1/chat/completions",
-                                mono = true,
-                            )
-                        }
-
-                        SettingGroup(
-                            label = "Custom Models",
-                            description = "",
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                draft.customModels.forEachIndexed { idx, cm ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(colors.bgInputField)
-                                            .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        InlineMiniInput(
-                                            value = cm.name,
-                                            onValueChange = { v ->
-                                                val list = draft.customModels.toMutableList()
-                                                list[idx] = cm.copy(name = v)
-                                                draft = draft.copy(customModels = list)
-                                            },
-                                            placeholder = "Name",
-                                            modifier = Modifier.weight(1.6f),
+                    // 6. Custom providers
+                    SettingGroup(
+                        label = "Custom providers",
+                        description = "Add your own OpenAI- or Anthropic-compatible endpoints. Provider keys are stored with your other API keys and cleared when settings are reset.",
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (draft.customProviders.isEmpty()) {
+                                Text(
+                                    text = "No custom providers yet.",
+                                    color = colors.textFaint,
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            draft.customProviders.forEach { cp ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.bgInputField)
+                                        .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cp.name.ifBlank { cp.id },
+                                            color = colors.text,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        InlineMiniInput(
-                                            value = cm.id,
-                                            onValueChange = { v ->
-                                                val list = draft.customModels.toMutableList()
-                                                list[idx] = cm.copy(id = v)
-                                                draft = draft.copy(customModels = list)
-                                            },
-                                            placeholder = "Model ID",
-                                            mono = true,
-                                            modifier = Modifier.weight(2f),
+                                        Text(
+                                            text = "${if (cp.format == "anthropic") "Anthropic-compatible" else "OpenAI-compatible"} \u00b7 ${cp.baseURL.ifBlank { "No base URL" }} \u00b7 ${cp.models.size} model${if (cp.models.size == 1) "" else "s"}",
+                                            color = colors.textMuted,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 11.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        InlineMiniInput(
-                                            value = if (cm.ctx > 0) cm.ctx.toString() else "",
-                                            onValueChange = { v ->
-                                                val list = draft.customModels.toMutableList()
-                                                list[idx] = cm.copy(ctx = v.filter { it.isDigit() }.toIntOrNull() ?: 0)
-                                                draft = draft.copy(customModels = list)
-                                            },
-                                            placeholder = "Ctx",
-                                            mono = true,
-                                            numeric = true,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .clickable {
-                                                    val list = draft.customModels.toMutableList()
-                                                    list.removeAt(idx)
-                                                    draft = draft.copy(customModels = list)
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = OmniIcons.Close,
-                                                contentDescription = "Remove model",
-                                                tint = colors.textMuted,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
                                     }
+                                    ModalButton(
+                                        label = "Edit",
+                                        primary = false,
+                                        onClick = {
+                                            editingCustomProviderId = cp.id
+                                            cpName = cp.name
+                                            cpBaseURL = cp.baseURL
+                                            cpKey = draft.apiKeys[cp.id].orEmpty()
+                                            cpFormat = if (cp.format == "anthropic") "anthropic" else "openai"
+                                            cpModels = cp.models
+                                            cpKeyVisible = false
+                                            cpStatus = null
+                                            cpStatusIsError = false
+                                            cpFetching = false
+                                            showCustomProviderEditor = true
+                                        },
+                                    )
+                                    ModalButton(
+                                        label = "Remove",
+                                        primary = false,
+                                        danger = true,
+                                        onClick = {
+                                            val nextList = draft.customProviders.filter { it.id != cp.id }
+                                            val nextKeys = draft.apiKeys.toMutableMap().apply { remove(cp.id) }
+                                            var nextDraft = draft.copy(customProviders = nextList, apiKeys = nextKeys)
+                                            if (nextDraft.provider == cp.id) {
+                                                nextDraft = nextDraft.copy(
+                                                    provider = "openai",
+                                                    model = OmniCatalog.DEFAULT_MODEL_ID,
+                                                    apiKey = nextKeys["openai"].orEmpty(),
+                                                )
+                                            }
+                                            draft = nextDraft.normalized()
+                                            if (editingCustomProviderId == cp.id) {
+                                                showCustomProviderEditor = false
+                                                editingCustomProviderId = null
+                                            }
+                                        },
+                                    )
                                 }
+                            }
 
+                            if (!showCustomProviderEditor) {
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(colors.bgControl)
                                         .border(1.dp, colors.borderStrong, RoundedCornerShape(8.dp))
                                         .clickable {
-                                            draft = draft.copy(
-                                                customModels = draft.customModels + CustomModel(id = "", name = "", ctx = 8192),
-                                            )
+                                            editingCustomProviderId = null
+                                            cpName = ""
+                                            cpBaseURL = ""
+                                            cpKey = ""
+                                            cpFormat = "openai"
+                                            cpModels = emptyList()
+                                            cpKeyVisible = false
+                                            cpStatus = null
+                                            cpStatusIsError = false
+                                            cpFetching = false
+                                            showCustomProviderEditor = true
                                         }
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -367,11 +410,335 @@ fun SettingsModal(
                                         modifier = Modifier.size(13.dp),
                                     )
                                     Text(
-                                        text = "Add model",
+                                        text = "Add custom provider",
                                         color = colors.textSecondary,
                                         fontFamily = InterFontFamily,
                                         fontSize = 12.sp,
                                     )
+                                }
+                            }
+
+                            if (showCustomProviderEditor) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.bgInputField)
+                                        .border(1.dp, colors.borderSoft, RoundedCornerShape(12.dp))
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = if (editingCustomProviderId != null) "Edit custom provider" else "Add custom provider",
+                                        color = colors.textSecondary,
+                                        fontFamily = InterFontFamily,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            text = "Provider Name",
+                                            color = colors.textSecondary,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        SettingTextField(
+                                            value = cpName,
+                                            onValueChange = { cpName = it },
+                                            placeholder = "My provider",
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            text = "Base URL",
+                                            color = colors.textSecondary,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        SettingTextField(
+                                            value = cpBaseURL,
+                                            onValueChange = { cpBaseURL = it },
+                                            placeholder = "https://api.example.com/v1",
+                                            mono = true,
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            text = "API Key",
+                                            color = colors.textSecondary,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        SettingSecretField(
+                                            value = cpKey,
+                                            onValueChange = { cpKey = it },
+                                            placeholder = "Enter API key...",
+                                            visible = cpKeyVisible,
+                                            onToggleVisible = { cpKeyVisible = !cpKeyVisible },
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            text = "API format",
+                                            color = colors.textSecondary,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        OmniSegmentedControl(
+                                            options = listOf("openai" to "OpenAI", "anthropic" to "Anthropic"),
+                                            selected = cpFormat,
+                                            onSelect = { cpFormat = it },
+                                        )
+                                        Text(
+                                            text = if (cpFormat == "anthropic") "Anthropic-compatible: POST /v1/messages" else "OpenAI-compatible: POST /chat/completions",
+                                            color = colors.textFaint,
+                                            fontFamily = InterFontFamily,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = "Models",
+                                                color = colors.textSecondary,
+                                                fontFamily = InterFontFamily,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(colors.bgControl)
+                                                    .border(1.dp, colors.borderStrong, RoundedCornerShape(8.dp))
+                                                    .clickable(enabled = !cpFetching) {
+                                                        val base = cpBaseURL.trim()
+                                                        val key = cpKey.trim()
+                                                        if (!base.startsWith("https://")) {
+                                                            cpStatus = "Enter a valid https:// Base URL first."
+                                                            cpStatusIsError = true
+                                                        } else if (key.isEmpty()) {
+                                                            cpStatus = "Enter an API key to fetch models."
+                                                            cpStatusIsError = true
+                                                        } else {
+                                                            cpFetching = true
+                                                            cpStatus = "Fetching models..."
+                                                            cpStatusIsError = false
+                                                            onFetchCustomModels(base, key, cpFormat) { fetched, error ->
+                                                                cpFetching = false
+                                                                if (error != null) {
+                                                                    cpStatus = "Could not fetch models: $error"
+                                                                    cpStatusIsError = true
+                                                                } else {
+                                                                    val existing = cpModels.map { it.id }.toMutableSet()
+                                                                    val additions = (fetched ?: emptyList()).filter { it.id.isNotBlank() && existing.add(it.id) }
+                                                                    cpModels = cpModels + additions
+                                                                    cpStatus = if (additions.isEmpty()) {
+                                                                        "No new models found."
+                                                                    } else {
+                                                                        "Added ${additions.size} model${if (additions.size == 1) "" else "s"} from /models."
+                                                                    }
+                                                                    cpStatusIsError = false
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = if (cpFetching) "Fetching..." else "Fetch from /models",
+                                                    color = colors.textSecondary,
+                                                    fontFamily = InterFontFamily,
+                                                    fontSize = 11.5.sp,
+                                                )
+                                            }
+                                        }
+                                        cpStatus?.let { status ->
+                                            Text(
+                                                text = status,
+                                                color = if (cpStatusIsError) colors.danger else colors.textMuted,
+                                                fontFamily = InterFontFamily,
+                                                fontSize = 11.5.sp,
+                                            )
+                                        }
+                                        cpModels.forEachIndexed { idx, cm ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(colors.bgControl)
+                                                    .border(1.dp, colors.borderSoft, RoundedCornerShape(10.dp))
+                                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                InlineMiniInput(
+                                                    value = cm.name,
+                                                    onValueChange = { v ->
+                                                        val list = cpModels.toMutableList()
+                                                        list[idx] = cm.copy(name = v)
+                                                        cpModels = list
+                                                    },
+                                                    placeholder = "Name",
+                                                    modifier = Modifier.weight(1.6f),
+                                                )
+                                                InlineMiniInput(
+                                                    value = cm.id,
+                                                    onValueChange = { v ->
+                                                        val list = cpModels.toMutableList()
+                                                        list[idx] = cm.copy(id = v)
+                                                        cpModels = list
+                                                    },
+                                                    placeholder = "Model ID",
+                                                    mono = true,
+                                                    modifier = Modifier.weight(2f),
+                                                )
+                                                InlineMiniInput(
+                                                    value = if (cm.ctx > 0) cm.ctx.toString() else "",
+                                                    onValueChange = { v ->
+                                                        val list = cpModels.toMutableList()
+                                                        list[idx] = cm.copy(ctx = v.filter { it.isDigit() }.toIntOrNull() ?: 0)
+                                                        cpModels = list
+                                                    },
+                                                    placeholder = "Ctx",
+                                                    mono = true,
+                                                    numeric = true,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(26.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            val list = cpModels.toMutableList()
+                                                            list.removeAt(idx)
+                                                            cpModels = list
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = OmniIcons.Close,
+                                                        contentDescription = "Remove model",
+                                                        tint = colors.textMuted,
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(colors.bgControl)
+                                                .border(1.dp, colors.borderStrong, RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    cpModels = cpModels + CustomModel(id = "", name = "", ctx = 8192)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = OmniIcons.Plus,
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = "Add model ID",
+                                                color = colors.textSecondary,
+                                                fontFamily = InterFontFamily,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ModalButton(
+                                            label = "Cancel",
+                                            primary = false,
+                                            onClick = {
+                                                showCustomProviderEditor = false
+                                                editingCustomProviderId = null
+                                                cpStatus = null
+                                            },
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        ModalButton(
+                                            label = "Save provider",
+                                            primary = true,
+                                            onClick = {
+                                                val name = cpName.trim()
+                                                val baseURL = cpBaseURL.trim().trimEnd('/')
+                                                val cleanModels = cpModels.mapNotNull { m ->
+                                                    val mid = m.id.trim()
+                                                    if (mid.isEmpty()) null else CustomModel(
+                                                        id = mid,
+                                                        name = m.name.trim().ifEmpty { mid },
+                                                        ctx = if (m.ctx > 0) m.ctx else 8192,
+                                                    )
+                                                }.distinctBy { it.id }
+                                                when {
+                                                    name.isEmpty() -> {
+                                                        cpStatus = "Provider name is required."
+                                                        cpStatusIsError = true
+                                                    }
+                                                    !baseURL.startsWith("https://") || baseURL.contains(' ') -> {
+                                                        cpStatus = "Base URL must be a valid https:// URL."
+                                                        cpStatusIsError = true
+                                                    }
+                                                    cleanModels.isEmpty() -> {
+                                                        cpStatus = "Add at least one model ID."
+                                                        cpStatusIsError = true
+                                                    }
+                                                    else -> {
+                                                        val id = editingCustomProviderId ?: ("custom_" + UUID.randomUUID().toString().replace("-", "").take(10))
+                                                        val provider = CustomProvider(
+                                                            id = id,
+                                                            name = name,
+                                                            baseURL = baseURL,
+                                                            format = cpFormat,
+                                                            models = cleanModels,
+                                                        )
+                                                        val nextList = if (draft.customProviders.any { it.id == id }) {
+                                                            draft.customProviders.map { if (it.id == id) provider else it }
+                                                        } else {
+                                                            draft.customProviders + provider
+                                                        }
+                                                        val nextKeys = draft.apiKeys.toMutableMap()
+                                                        val key = cpKey.trim()
+                                                        if (key.isNotEmpty()) nextKeys[id] = key else nextKeys.remove(id)
+                                                        var nextDraft = draft.copy(customProviders = nextList, apiKeys = nextKeys)
+                                                        if (id == "custom") {
+                                                            nextDraft = nextDraft.copy(customBaseURL = baseURL, customModels = cleanModels)
+                                                        }
+                                                        if (nextDraft.provider == id) {
+                                                            val activeModels = nextDraft.availablePresetModels(id)
+                                                            nextDraft = nextDraft.copy(
+                                                                apiKey = key,
+                                                                model = if (activeModels.any { it.id == nextDraft.model }) nextDraft.model else activeModels.firstOrNull()?.id.orEmpty(),
+                                                            )
+                                                        }
+                                                        draft = nextDraft.normalized()
+                                                        showCustomProviderEditor = false
+                                                        editingCustomProviderId = null
+                                                        cpStatus = null
+                                                        cpStatusIsError = false
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -395,7 +762,7 @@ fun SettingsModal(
                     // 8. Agent sandbox provider
                     SettingGroup(
                         label = "Agent sandbox provider",
-                        description = "Which service runs the code in agent mode. Both bill per second of sandbox lifetime, so sandboxes are killed as soon as a run ends. Keys are stored per provider, so you can switch without re-pasting.",
+                        description = "Which service runs the code in agent mode. Providers bill per second of sandbox lifetime, so sandboxes are killed as soon as a run ends. Keys are stored per provider, so you can switch without re-pasting.",
                     ) {
                         OmniSegmentedControl(
                             options = SANDBOX_PROVIDER_OPTIONS,
@@ -428,6 +795,16 @@ fun SettingsModal(
                             visible = sandboxKeyVisible,
                             onToggleVisible = { sandboxKeyVisible = !sandboxKeyVisible },
                         )
+                        if (sandboxProvId == "deepinfra") {
+                            Text(
+                                text = "DeepInfra API keys require the compute:sandbox scope enabled on the key in the DeepInfra dashboard (Keys).",
+                                color = colors.textMuted,
+                                fontFamily = InterFontFamily,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.5.sp,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                     }
 
                     // 10. Agent step limit
@@ -621,7 +998,7 @@ fun SettingsModal(
                         label = "Reset",
                         primary = false,
                         danger = true,
-                        onClick = { draft = onReset() },
+                        onClick = { showResetConfirm = true },
                     )
                     Spacer(Modifier.width(8.dp))
                     ModalButton(
@@ -638,6 +1015,7 @@ fun SettingsModal(
     if (showProviderPicker) {
         ProviderPickerBottomSheet(
             selectedProvider = draft.provider,
+            customProviders = draft.customProviders,
             onSelect = { provId ->
                 val models = draft.availablePresetModels(provId)
                 apiKeyVisible = false
@@ -649,6 +1027,48 @@ fun SettingsModal(
                 showProviderPicker = false
             },
             onDismiss = { showProviderPicker = false },
+        )
+    }
+
+    // Reset settings confirmation dialog
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = colors.bgModal,
+            titleContentColor = colors.text,
+            textContentColor = colors.textSecondary,
+            title = {
+                Text(
+                    text = "Reset settings?",
+                    fontFamily = InterFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            },
+            text = {
+                Text(
+                    text = "This will clear all saved settings, API keys, and custom providers on this device. This cannot be undone.",
+                    fontFamily = InterFontFamily,
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirm = false
+                        showCustomProviderEditor = false
+                        editingCustomProviderId = null
+                        draft = onReset()
+                    },
+                ) {
+                    Text("Confirm / Reset", color = colors.danger, fontFamily = InterFontFamily)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel", color = colors.textSecondary, fontFamily = InterFontFamily)
+                }
+            },
         )
     }
 
@@ -713,10 +1133,12 @@ fun SettingsModal(
 @Composable
 private fun ProviderPickerBottomSheet(
     selectedProvider: String,
+    customProviders: List<CustomProvider>,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = OmniTheme.colors
+    val providerIds = OmniCatalog.SETTINGS_PROVIDER_ORDER + customProviders.map { it.id }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -733,11 +1155,13 @@ private fun ProviderPickerBottomSheet(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
         ) {
             items(
-                items = OmniCatalog.SETTINGS_PROVIDER_ORDER,
+                items = providerIds,
                 key = { it },
                 contentType = { "provider_row" },
             ) { key ->
                 val selected = key == selectedProvider
+                val displayName = customProviders.firstOrNull { it.id == key }?.name?.ifBlank { key }
+                    ?: OmniCatalog.getProviderDisplayName(key)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -750,7 +1174,7 @@ private fun ProviderPickerBottomSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = OmniCatalog.getProviderDisplayName(key),
+                        text = displayName,
                         color = if (selected) colors.accent else colors.textSecondary,
                         fontFamily = InterFontFamily,
                         fontSize = 13.5.sp,

@@ -680,15 +680,20 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         val name = rawName.trim().ifEmpty { id }
         val ctx = rawCtx?.takeIf { it > 0 } ?: 131072
         val s = _settings.value
+        val activeCustom = s.customProvider()
 
-        val nextSettings = if (s.provider == "custom") {
-            val list = s.customModels.toMutableList()
+        val nextSettings = if (activeCustom != null) {
+            val list = activeCustom.models.toMutableList()
             val targetKey = editingModelId ?: id
             val idx = list.indexOfFirst { it.id == targetKey }
             val entry = CustomModel(id = id, name = name, ctx = ctx)
             if (idx >= 0) list[idx] = entry else list.add(entry)
+            val nextProviders = s.customProviders.map {
+                if (it.id == activeCustom.id) it.copy(models = list) else it
+            }
             s.copy(
-                customModels = list,
+                customProviders = nextProviders,
+                customModels = if (activeCustom.id == "custom") list else s.customModels,
                 model = if (s.model == editingModelId || s.model.isBlank()) id else s.model,
                 customModelId = id,
                 customModelCtx = ctx,
@@ -713,8 +718,11 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteCustomModel(modelId: String) {
         val s = _settings.value
-        val next = if (s.provider == "custom") {
-            s.copy(customModels = s.customModels.filter { it.id != modelId })
+        val activeCustom = s.customProvider()
+        val next = if (activeCustom != null) {
+            s.copy(customProviders = s.customProviders.map {
+                if (it.id == activeCustom.id) it.copy(models = it.models.filter { m -> m.id != modelId }) else it
+            })
         } else {
             s.copy(quickCustomModels = s.quickCustomModels.filter { !(it.provider == s.provider && it.id == modelId) })
         }
@@ -741,6 +749,25 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openSettings() {
         _overlayState.update { it.copy(settingsOpen = true) }
+    }
+
+    fun fetchCustomProviderModels(
+        baseURL: String,
+        apiKey: String,
+        format: String,
+        onResult: (models: List<CustomModel>?, error: String?) -> Unit,
+    ) {
+        val settings = _settings.value
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val models = workerClient.fetchCustomModels(settings, baseURL, apiKey, format)
+                withContext(Dispatchers.Main) { onResult(models, null) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { onResult(null, e.message ?: "network error") }
+            }
+        }
     }
 
     fun closeSettingsAndSave(updated: OmniSettings) {
@@ -990,8 +1017,9 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Set your API key in Settings first")
             return
         }
-        if (settings.provider == "custom" && settings.customBaseURL.isBlank()) {
-            showToast("Set the custom base URL in Settings first")
+        val activeCustom = settings.customProvider()
+        if (activeCustom != null && activeCustom.baseURL.isBlank()) {
+            showToast("Set the custom provider base URL in Settings first")
             return
         }
 
@@ -1293,7 +1321,8 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         fun buildRequestObject(): JsonObject = buildJsonObject {
-            put("provider", settings.provider)
+            val activeCustom = settings.customProvider()
+            put("provider", if (activeCustom != null) "custom" else settings.provider)
             put("model", actualModel)
             put("apiKey", effectiveKey)
             put("messages", buildJsonArray { currentMessages.forEach { add(it) } })
@@ -1311,8 +1340,9 @@ class OmniViewModel(application: Application) : AndroidViewModel(application) {
             if (includeTools) {
                 put("tools", OmniCatalog.AGENT_TOOLS_JSON)
             }
-            if (settings.provider == "custom") {
-                put("baseURL", settings.customBaseURL)
+            if (activeCustom != null) {
+                put("baseURL", activeCustom.baseURL)
+                put("apiFormat", if (activeCustom.format == "anthropic") "anthropic" else "openai")
             }
             if (settings.proxyKey.isNotBlank()) {
                 put("proxyKey", settings.proxyKey.trim())

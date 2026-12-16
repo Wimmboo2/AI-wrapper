@@ -1,5 +1,6 @@
 package dev.wimmboo.omni.data.network
 
+import dev.wimmboo.omni.data.model.CustomModel
 import dev.wimmboo.omni.data.model.OmniJson
 import dev.wimmboo.omni.data.model.OmniSettings
 import dev.wimmboo.omni.data.model.ToolCallRecord
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -215,12 +218,94 @@ class WorkerClient {
         }
     }
 
+    suspend fun sandboxFsWrite(
+        settings: OmniSettings,
+        sb: SandboxSession,
+        path: String,
+        content: String,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val prov = sb.provider.ifBlank { settings.activeSandboxProviderId() }
+        val key = settings.activeSandboxKey(prov)
+        val payload = buildJsonObject {
+            put("sandboxProvider", prov)
+            put("sandboxKey", key)
+            if (prov == "e2b" && key.isNotEmpty()) put("e2bKey", key)
+            if (settings.proxyKey.isNotBlank()) put("proxyKey", settings.proxyKey.trim())
+            put("sandboxId", sb.sandboxId)
+            put("path", path)
+            put("content", content)
+        }
+        val res = client.post(normalizedEndpoint(settings) + "/sandbox/fs/write") {
+            applyWorkerHeaders(settings)
+            setBody(json.encodeToString(JsonObject.serializer(), payload))
+        }
+        parseObj(res.bodyAsText()) ?: buildJsonObject {
+            put("error", buildJsonObject { put("message", "Sandbox file write returned unreadable response (HTTP ${res.status.value})") })
+        }
+    }
+
+    suspend fun sandboxFsRead(
+        settings: OmniSettings,
+        sb: SandboxSession,
+        path: String,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val prov = sb.provider.ifBlank { settings.activeSandboxProviderId() }
+        val key = settings.activeSandboxKey(prov)
+        val payload = buildJsonObject {
+            put("sandboxProvider", prov)
+            put("sandboxKey", key)
+            if (prov == "e2b" && key.isNotEmpty()) put("e2bKey", key)
+            if (settings.proxyKey.isNotBlank()) put("proxyKey", settings.proxyKey.trim())
+            put("sandboxId", sb.sandboxId)
+            put("path", path)
+        }
+        val res = client.post(normalizedEndpoint(settings) + "/sandbox/fs/read") {
+            applyWorkerHeaders(settings)
+            setBody(json.encodeToString(JsonObject.serializer(), payload))
+        }
+        parseObj(res.bodyAsText()) ?: buildJsonObject {
+            put("error", buildJsonObject { put("message", "Sandbox file read returned unreadable response (HTTP ${res.status.value})") })
+        }
+    }
+
+    suspend fun fetchCustomModels(
+        settings: OmniSettings,
+        baseURL: String,
+        apiKey: String,
+        format: String,
+    ): List<CustomModel> = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("baseURL", baseURL)
+            put("apiKey", apiKey)
+            put("format", if (format == "anthropic") "anthropic" else "openai")
+        }
+        val res = client.post(normalizedEndpoint(settings) + "/custom/models") {
+            applyWorkerHeaders(settings)
+            setBody(json.encodeToString(JsonObject.serializer(), payload))
+        }
+        val text = res.bodyAsText()
+        val obj = parseObj(text)
+        val errMsg = extractErrorFromObj(obj)
+        if (!res.status.isSuccess() || errMsg != null) {
+            throw RuntimeException(errMsg ?: "Could not fetch models (HTTP ${res.status.value})")
+        }
+        val arr: List<JsonElement> = (obj?.get("models") as? JsonArray) ?: emptyList()
+        arr.mapNotNull { el ->
+            val m = el as? JsonObject ?: return@mapNotNull null
+            val id = m["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (id.isEmpty()) return@mapNotNull null
+            val name = m["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { id }
+            CustomModel(id = id, name = name, ctx = 8192)
+        }
+    }
+
     suspend fun executeAgentTool(
         settings: OmniSettings,
         sb: SandboxSession,
         call: ToolCallRecord,
     ): String {
         return try {
+            val provider = sb.provider.ifBlank { settings.activeSandboxProviderId() }
             val data: JsonObject = when (call.name) {
                 "run_python" -> {
                     val code = call.args["code"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -231,16 +316,27 @@ class WorkerClient {
                     sandboxExec(settings, sb, script, "bash")
                 }
                 "write_file" -> {
-                    val wpath = json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(call.args["path"]?.jsonPrimitive?.contentOrNull.orEmpty()))
-                    val wbody = json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(call.args["content"]?.jsonPrimitive?.contentOrNull.orEmpty()))
-                    val py = "import os,pathlib\np=$wpath\nos.makedirs(os.path.dirname(p) or \".\",exist_ok=True)\n" +
-                        "pathlib.Path(p).write_text($wbody)\nprint(\"wrote\",p,len($wbody),\"bytes\")"
-                    sandboxExec(settings, sb, py, "python")
+                    val path = call.args["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val content = call.args["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (provider == "deepinfra") {
+                        sandboxFsWrite(settings, sb, path, content)
+                    } else {
+                        val wpath = json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(path))
+                        val wbody = json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(content))
+                        val py = "import os,pathlib\np=$wpath\nos.makedirs(os.path.dirname(p) or \".\",exist_ok=True)\n" +
+                            "pathlib.Path(p).write_text($wbody)\nprint(\"wrote\",p,len($wbody),\"bytes\")"
+                        sandboxExec(settings, sb, py, "python")
+                    }
                 }
                 "read_file" -> {
-                    val rpath = json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(call.args["path"]?.jsonPrimitive?.contentOrNull.orEmpty()))
-                    val py = "import pathlib\nprint(pathlib.Path($rpath).read_text())"
-                    sandboxExec(settings, sb, py, "python")
+                    val path = call.args["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (provider == "deepinfra") {
+                        sandboxFsRead(settings, sb, path)
+                    } else {
+                        val rpath = json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(path))
+                        val py = "import pathlib\nprint(pathlib.Path($rpath).read_text())"
+                        sandboxExec(settings, sb, py, "python")
+                    }
                 }
                 else -> return "Error: unknown tool \"${call.name}\""
             }

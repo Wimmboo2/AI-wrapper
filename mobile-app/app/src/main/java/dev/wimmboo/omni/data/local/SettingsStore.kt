@@ -24,7 +24,7 @@ data class InitialSettingsSnapshot(
 
 /**
  * Persists non-secret settings in DataStore and encrypts all API keys
- * (provider keys, worker proxy key, Tavily key, E2B/Novita sandbox keys)
+ * (provider keys, worker proxy key, Tavily key, E2B/Novita/DeepInfra sandbox keys)
  * with Android Keystore AES-GCM before writing them to DataStore.
  * Caches decrypted secrets in memory so non-secret updates (model switch,
  * effort change, thinking toggle) never re-invoke Keystore encryption.

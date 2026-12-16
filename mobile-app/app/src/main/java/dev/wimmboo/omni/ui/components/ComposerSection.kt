@@ -119,6 +119,7 @@ fun ComposerCard(
         settings.model,
         settings.customModelId,
         settings.customModels,
+        settings.customProviders,
         settings.quickCustomModels,
     ) { settings.effortTiers() }
     val activeModelName = remember(
@@ -126,6 +127,7 @@ fun ComposerCard(
         settings.model,
         settings.customModelId,
         settings.customModels,
+        settings.customProviders,
         settings.quickCustomModels,
     ) {
         val id = settings.actualModelId()
@@ -140,6 +142,7 @@ fun ComposerCard(
         settings.sandboxKeys,
         settings.e2bKey,
         settings.customModels,
+        settings.customProviders,
         settings.quickCustomModels,
     ) { settings.agentAvailable() }
 
@@ -220,9 +223,11 @@ fun ComposerCard(
                         ) {
                             Box(
                                 modifier = Modifier
+                                    .width(84.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(colors.accentSoft)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    .padding(vertical = 3.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = "/${item.key}",
@@ -230,6 +235,9 @@ fun ComposerCard(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 15.sp,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
                                 )
                             }
                             Text(
@@ -241,16 +249,20 @@ fun ComposerCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = item.hint ?: item.prompt.ifEmpty { "Activate mode" },
-                            color = colors.textFaint,
-                            fontFamily = InterFontFamily,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 130.dp),
-                        )
+                        if (item.key.equals("agent", ignoreCase = true) && !item.hint.isNullOrBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = item.hint,
+                                color = colors.textFaint,
+                                fontFamily = InterFontFamily,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.widthIn(max = 125.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -784,6 +796,8 @@ private fun ActiveModeBadge(
             fontFamily = InterFontFamily,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
+            lineHeight = 15.sp,
+            maxLines = 1,
         )
         Icon(
             imageVector = OmniIcons.Close,
@@ -912,12 +926,12 @@ private fun ModelPickerBottomSheet(
     var query by remember { mutableStateOf("") }
     val currentModelId = settings.actualModelId()
     val providerCfg = OmniCatalog.getProviderConfig(settings.provider)
-    val providerName = providerCfg?.name ?: settings.provider
-    val customModels = remember(settings.provider, settings.customModels, settings.quickCustomModels) {
+    val providerName = settings.providerDisplayName()
+    val customModels = remember(settings.provider, settings.customModels, settings.customProviders, settings.quickCustomModels) {
         settings.customModelsForCurrentProvider()
     }
-    val presetModels = remember(settings.provider) {
-        if (settings.provider == "custom") emptyList() else (providerCfg?.models ?: emptyList())
+    val presetModels = remember(settings.provider, settings.customProviders) {
+        if (settings.customProvider() != null || settings.provider == "custom") emptyList() else (providerCfg?.models ?: emptyList())
     }
     val q = query.trim().lowercase()
     val filteredCustom = remember(customModels, q) {
